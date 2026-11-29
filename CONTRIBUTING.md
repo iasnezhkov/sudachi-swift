@@ -31,7 +31,6 @@ one of three layers:
 ```bash
 git clone https://github.com/iasnezhkov/sudachi-swift.git
 cd sudachi-swift
-scripts/fetch-sudachi-rs.sh                 # pinned sudachi.rs sources (shallow)
 scripts/fetch-dictionary.sh core            # ~70 MB download, needed by tests
 scripts/build-ios.sh                        # builds build/Sudachi.xcframework
 ```
@@ -46,8 +45,13 @@ first for a meaningful run (CI runs with it, and the coverage gates need it):
 ```bash
 scripts/fetch-dictionary.sh core   # if not already done
 scripts/build-ios.sh               # rebuild after any Rust/UDL change
-cd swift/Sudachi && swift test
+scripts/coverage.sh                # Rust + Swift suites with 100% coverage gates
 ```
+
+Under Swift Build, running bare `cd swift/Sudachi && swift test` on a fresh
+`.build/` needs a `PackageFrameworks/sudachi_swiftFFI.framework` symlink;
+`scripts/coverage.sh` creates that symlink automatically. Once it is in place,
+`cd swift/Sudachi && swift test` runs directly too.
 
 If your dictionary lives elsewhere, point the tests at it with
 `SUDACHI_DICT_DIR=/path/to/dir swift test`.
@@ -65,7 +69,7 @@ Both are enforced in CI; run them locally before opening a PR.
 
 ```bash
 # Rust: format + lints (warnings are errors, same as CI)
-cargo fmt --all --check
+cargo fmt -p sudachi-swift-uniffi --check
 cargo clippy -p sudachi-swift-uniffi --all-targets -- -D warnings
 
 # Swift: swift-format (config in .swift-format; generated Sudachi.swift excluded)
@@ -116,14 +120,14 @@ custom and why.
 
 ## Upstream awareness
 
-This binding pins sudachi.rs to a specific upstream commit in
-`third_party/sudachi.rs.pin`; `scripts/fetch-sudachi-rs.sh` checks that commit
-out (shallow) into `third_party/sudachi.rs/`, which is gitignored. It is
+This binding pins `sudachi.rs` to an exact upstream commit via a Cargo `git` +
+`rev` dependency in `crates/sudachi-swift-uniffi/Cargo.toml`. It is
 deliberately **not** a git submodule: SwiftPM initialises submodules recursively
 on every package checkout, so a submodule here would make every consumer of the
-Swift package clone the whole sudachi.rs history before compiling anything.
+Swift package clone the whole `sudachi.rs` history before compiling anything.
 
-To bump upstream, edit the SHA in the pin file, re-run the script, and commit
-the resulting `Cargo.lock` change. Bumping can require code changes in the
-wrapper (sudachi.rs 0.7 in particular is a format/loader rewrite). If your
-change depends on newer sudachi.rs behavior, note that in the PR.
+To bump upstream, update the `rev` in `crates/sudachi-swift-uniffi/Cargo.toml`,
+run `cargo update -p sudachi`, re-run `scripts/fetch-dictionary.sh` (to pull
+updated `.def` resources) and `scripts/build-ios.sh`, and commit the resulting
+`Cargo.lock` and `Sudachi.swift` changes. If your change depends on newer
+`sudachi.rs` behavior, note that in the PR.

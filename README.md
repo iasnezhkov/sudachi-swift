@@ -83,7 +83,7 @@ system dictionary (`system_*.dic`) plus three small resource files
 ```bash
 scripts/fetch-dictionary.sh                # core edition (≈70 MB download)
 scripts/fetch-dictionary.sh small          # or: small / full
-scripts/fetch-dictionary.sh core 20260723  # pin a specific version
+scripts/fetch-dictionary.sh core 20261015  # pin a specific version
 ```
 
 This downloads into `dictionaries/` (gitignored) together with `char.def`,
@@ -188,8 +188,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
 
-# 2. Clone (no submodules — the pinned sudachi.rs sources are fetched on demand
-#    by the scripts below, into third_party/sudachi.rs)
+# 2. Clone (no submodules; Cargo fetches the pinned sudachi.rs rev directly)
 git clone https://github.com/iasnezhkov/sudachi-swift.git
 cd sudachi-swift
 
@@ -202,27 +201,29 @@ Repository layout:
 
 ```
 .
-├── Cargo.toml                        Rust workspace (excludes third_party/)
-├── crates/sudachi-swift-uniffi/      UniFFI wrapper crate
+├── Cargo.toml                        Rust workspace
+├── crates/sudachi-swift-uniffi/      UniFFI wrapper crate (pins sudachi.rs rev in Cargo.toml)
 │   ├── src/lib.rs                    Tokenizer, Dictionary, Morpheme types
 │   ├── src/sudachi_swift.udl         UniFFI interface definition
 │   └── tests/                        Dictionary-gated integration tests
 ├── swift/Sudachi/                    SPM package (dev manifest + tests)
 │   ├── Sources/Sudachi/              Generated bindings + hand-written helpers
 │   └── Tests/SudachiTests/
-├── scripts/                          build-ios / fetch-sudachi-rs / fetch-dictionary / lint / coverage
-├── third_party/sudachi.rs.pin        Upstream commit pin (v0.7.0); the sources
-│                                     are fetched into third_party/sudachi.rs/
-│                                     and are not tracked here
+├── scripts/                          build-ios / fetch-dictionary / lint / coverage
 └── docs/ARCHITECTURE.md              Design: what we add on top of sudachi.rs
 ```
 
 ## Tests
 
 ```bash
-cd swift/Sudachi && swift test        # Swift suite (needs built xcframework)
-cargo test -p sudachi-swift-uniffi    # Rust unit + integration tests
+scripts/coverage.sh                   # Rust + Swift tests with 100% coverage gates
+cargo test -p sudachi-swift-uniffi    # Rust unit + integration tests only
 ```
+
+`scripts/coverage.sh` also creates the `PackageFrameworks` symlink required by
+Swift Build when running `swift test` against a local dynamic `.xcframework`
+under `swift/Sudachi/`. Once that symlink exists, `cd swift/Sudachi && swift test`
+works directly as well.
 
 Dictionary-dependent tests are **skipped** (not failed) unless the core
 dictionary is present at `dictionaries/system_core.dic` — fetch it with
