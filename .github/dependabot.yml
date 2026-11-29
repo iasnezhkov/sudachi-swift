@@ -7,9 +7,8 @@ updates:
       interval: weekly
     labels: [dependencies]
 
-  # Rust wrapper dependencies (thiserror, parking_lot). sudachi.rs itself is
-  # pinned deliberately in third_party/sudachi.rs.pin and is not managed by
-  # Dependabot.
+  # Rust wrapper dependencies (thiserror, parking_lot). sudachi.rs is pinned
+  # deliberately by git rev in crates/sudachi-swift-uniffi/Cargo.toml.
   - package-ecosystem: cargo
     directory: /
     schedule:
@@ -22,3 +21,6 @@ updates:
       # at runtime). Upgrade manually: bump, run scripts/build-ios.sh, commit
       # the regenerated bindings.
       - dependency-name: uniffi
+      # sudachi.rs bumps can change binary dictionary format and analysis
+      # behaviour; upgrade deliberately rather than automatically.
+      - dependency-name: sudachi

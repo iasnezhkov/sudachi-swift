@@ -1,9 +1,0 @@
-# sudachi.rs source pin — read by scripts/fetch-sudachi-rs.sh.
-#
-# One full 40-character commit SHA; the first non-comment line wins. Bump it
-# together with Cargo.lock and the CHANGELOG (see CONTRIBUTING.md, "Upstream
-# awareness"). This replaces the old git submodule, which SwiftPM cloned into
-# every consumer's checkout for no reason.
-#
-# 1d86a05b = v0.7.0 (tagged 2026-09-18; PR #365 merge commit on develop).
-1d86a05bccfaea247dab27cf20ce98dde0814d46

@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = ["crates/sudachi-swift-uniffi"]
-exclude = ["third_party"]
 
 [workspace.package]
 version = "0.3.0"

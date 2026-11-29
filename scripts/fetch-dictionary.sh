@@ -23,11 +23,12 @@ set -euo pipefail
 EDITION="${1:-core}"
 VERSION="${2:-latest}"
 
-# Which binary format we need is dictated by third_party/sudachi.rs.pin, not by
-# the caller: sudachi.rs 0.7 reads only "v1" and rejects v0 outright ("Invalid
-# description: V0 version"), while 0.6.x reads only v0. Keep this in step with
-# the pin. v1 builds sit under an extra /v1/ path segment on the same CDN, which
-# the SudachiDict README documents as the primary download (v0 is legacy).
+# Which binary format we need is dictated by the pinned sudachi.rs revision in
+# crates/sudachi-swift-uniffi/Cargo.toml, not by the caller: sudachi.rs 0.7
+# reads only "v1" and rejects v0 outright ("Invalid description: V0 version"),
+# while 0.6.x reads only v0. Keep this in step with the pin. v1 builds sit
+# under an extra /v1/ path segment on the same CDN, which the SudachiDict README
+# documents as the primary download (v0 is legacy).
 FORMAT="${SUDACHI_DICT_FORMAT:-v1}"
 case "$FORMAT" in
   v1) FORMAT_PATH="v1/" ;;
@@ -125,26 +126,39 @@ else
 fi
 
 # char.def, unk.def and rewrite.def live in the sudachi.rs repo (Apache-2.0 with
-# the same redistribution license as the dictionary itself). Those sources are
-# fetched on demand at a pinned commit, so pull them if this is a fresh clone.
+# the same redistribution license as the dictionary itself). Fetch them directly
+# at the commit pinned in crates/sudachi-swift-uniffi/Cargo.toml so no full git
+# checkout of sudachi.rs is needed.
 #
 # rewrite.def joined the list with 0.7: its DefaultInputTextPlugin resolves the
 # file through the config PathResolver, so a resource dir without it fails the
 # whole dictionary load ("Failed to resolve relative path rewrite.def").
-RESOURCES_SRC="$ROOT/third_party/sudachi.rs/resources"
-if [ ! -d "$RESOURCES_SRC" ]; then
-  "$ROOT/scripts/fetch-sudachi-rs.sh"
+CARGO_MANIFEST="$ROOT/crates/sudachi-swift-uniffi/Cargo.toml"
+SUDACHI_RS_REV="$(sed -n 's/.*sudachi\.rs\.git.*rev = "\([0-9a-f]\{40\}\)".*/\1/p' "$CARGO_MANIFEST" | head -n1)"
+if ! [[ "$SUDACHI_RS_REV" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "error: could not find a 40-character sudachi.rs rev in $CARGO_MANIFEST" >&2
+  exit 1
 fi
-# Compare contents, not mtimes: a checkout can hand us a file older than the
-# copy already sitting in dictionaries/, and the stale copy then survives every
-# re-run. That is not hypothetical — it is how an outdated char.def (retired
-# NOOOVBOW2 category) kept breaking 0.7 loads long after the pin had moved.
+
+RESOURCES_BASE="${SUDACHI_RS_RAW_BASE:-https://raw.githubusercontent.com/WorksApplications/sudachi.rs/${SUDACHI_RS_REV}/resources}"
+RES_TMP="$(mktemp -d "$DICT_DIR/.resources.XXXXXX")"
+trap 'rm -rf "$RES_TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Compare contents, not mtimes: a checkout or download can hand us a file older
+# than the copy already sitting in dictionaries/, and the stale copy then
+# survives every re-run. That is not hypothetical — it is how an outdated
+# char.def (retired NOOOVBOW2 category) kept breaking 0.7 loads after bumping.
 for f in char.def unk.def rewrite.def; do
-  if ! cmp -s "$RESOURCES_SRC/$f" "$DICT_DIR/$f"; then
-    cp "$RESOURCES_SRC/$f" "$DICT_DIR/$f"
-    echo "==> Copied $f"
+  curl -fsSL -o "$RES_TMP/$f" "${RESOURCES_BASE}/${f}"
+  if ! cmp -s "$RES_TMP/$f" "$DICT_DIR/$f"; then
+    mv "$RES_TMP/$f" "$DICT_DIR/$f"
+    echo "==> Updated $f"
   fi
 done
+rm -rf "$RES_TMP"
+trap - EXIT INT TERM
 
 echo ""
 echo "==> Done. Dictionary contents:"

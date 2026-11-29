@@ -23,11 +23,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> Rust coverage (gate: 100% lines on the wrapper crate)"
-# The ignore-regex drops third_party, the uniffi-bindgen CLI, the generated
-# scaffolding (*.uniffi.rs / OUT_DIR), the integration-test file itself, and
-# registry deps — leaving just crates/sudachi-swift-uniffi/src/lib.rs.
+# The ignore-regex drops the uniffi-bindgen CLI, the generated scaffolding
+# (*.uniffi.rs / OUT_DIR), the integration-test file itself, and cargo registry
+# / git checkouts (including sudachi.rs) — leaving just
+# crates/sudachi-swift-uniffi/src/lib.rs.
 cargo llvm-cov --package sudachi-swift-uniffi --tests \
-  --ignore-filename-regex 'third_party|/src/bin/|\.uniffi\.rs|/tests/|/registry/|/out/' \
+  --ignore-filename-regex '/src/bin/|\.uniffi\.rs|/tests/|/registry/|/git/checkouts/|/out/' \
   --fail-under-lines 100
 
 echo ""
