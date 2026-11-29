@@ -7,8 +7,9 @@
 #   build/generated/sudachi_swiftFFI.{h,modulemap}  — C header + modulemap
 #   swift/Sudachi/Sources/Sudachi/Sudachi.swift — Swift bindings
 #
-# Requires: rustup with the Apple targets below installed; Xcode CLT. The
-# pinned sudachi.rs sources are fetched automatically if missing.
+# Requires: rustup with the Apple targets below installed; Xcode CLT. Cargo
+# fetches the pinned sudachi.rs revision declared in
+# crates/sudachi-swift-uniffi/Cargo.toml.
 
 set -euo pipefail
 
@@ -54,11 +55,6 @@ SLICES=(
 )
 
 mkdir -p "$BUILD"
-
-# The wrapper crate has a path dependency on third_party/sudachi.rs, which is
-# fetched on demand at a pinned commit rather than vendored as a submodule
-# (see scripts/fetch-sudachi-rs.sh). No-op once it is present at the pin.
-"$ROOT/scripts/fetch-sudachi-rs.sh"
 
 echo "==> Building Rust cdylibs for Apple targets (arm64)"
 cd "$ROOT"

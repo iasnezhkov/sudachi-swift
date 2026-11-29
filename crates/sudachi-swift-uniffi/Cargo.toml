@@ -13,7 +13,10 @@ crate-type = ["lib", "cdylib"]
 name = "sudachi_swift"
 
 [dependencies]
-sudachi = { path = "../../third_party/sudachi.rs/sudachi" }
+# Pinned to upstream v0.7.0 tag (5de0410b6e). sudachi.rs is not published on
+# crates.io; a git rev pin lets Cargo and Dependabot resolve the workspace
+# without a submodule or custom fetch script (and SwiftPM never reads it).
+sudachi = { git = "https://github.com/WorksApplications/sudachi.rs.git", rev = "5de0410b6edfd428fc510cc9763440772e9619d5" }
 uniffi = "0.31"
 thiserror = "2"
 parking_lot = "0.12"

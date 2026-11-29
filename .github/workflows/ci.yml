@@ -12,21 +12,13 @@ concurrency:
 
 jobs:
   lint:
+    # Job name is referenced by the main branch ruleset; keep it stable.
     name: rustfmt + clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      # sudachi.rs is an on-demand checkout pinned by third_party/sudachi.rs.pin,
-      # not a submodule (see scripts/fetch-sudachi-rs.sh). The wrapper crate's
-      # path dependency needs it before any cargo invocation.
-      - name: Fetch sudachi.rs (pinned)
-        run: scripts/fetch-sudachi-rs.sh
-
       - name: Check Rust formatting
-        # Scope to our crate. `--all` descends into the third_party/ submodule's
-        # own cargo workspace (e.g. sudachi.rs' `python` crate), whose upstream
-        # formatting we must not gate our CI on — the develop-v0.7 bump surfaced this.
         run: cargo fmt -p sudachi-swift-uniffi --check
       - name: Cache cargo + target
         uses: actions/cache@v6
@@ -39,17 +31,18 @@ jobs:
           restore-keys: clippy-${{ runner.os }}-
       - name: Clippy
         run: cargo clippy -p sudachi-swift-uniffi --all-targets -- -D warnings
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit Cargo.lock
+        run: cargo audit --deny unsound
 
   build-and-test:
     name: Build + test + coverage + swift-format
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
-
-      # Needed before the dictionary fetch (it copies char.def/unk.def out of
-      # sudachi.rs' resources/) and before any cargo invocation.
-      - name: Fetch sudachi.rs (pinned)
-        run: scripts/fetch-sudachi-rs.sh
 
       # Pin Xcode 16+ so the Swift 6 toolchain is present — required by the
       # package's swift-tools-version 6.0 and by swift-format.
@@ -79,16 +72,16 @@ jobs:
       # dictionaries/system_core.dic.
       #
       # The key carries the binary format (v1 — sudachi.rs 0.7 rejects v0) and
-      # the sudachi.rs pin, because this directory also holds char.def, unk.def
-      # and rewrite.def copied out of the pinned checkout. Without the pin in
-      # the key, a cache hit skips the fetch step and silently keeps resource
-      # files belonging to an older upstream commit.
+      # the wrapper Cargo.toml (which pins the sudachi.rs rev), because this
+      # directory also holds char.def, unk.def and rewrite.def fetched at that
+      # revision. Without it in the key, a cache hit skips the fetch step and
+      # silently keeps resource files from an older upstream commit.
       - name: Cache SudachiDict (core, 20260723, v1)
         id: dict-cache
         uses: actions/cache@v6
         with:
           path: dictionaries
-          key: sudachidict-core-v1-20260723-${{ hashFiles('third_party/sudachi.rs.pin') }}
+          key: sudachidict-core-v1-20260723-${{ hashFiles('crates/sudachi-swift-uniffi/Cargo.toml') }}
 
       - name: Fetch dictionary
         if: steps.dict-cache.outputs.cache-hit != 'true'
