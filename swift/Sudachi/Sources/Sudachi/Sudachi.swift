@@ -39,6 +39,74 @@ fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -606,10 +674,11 @@ open class SudachiDictionary: SudachiDictionaryProtocol, @unchecked Sendable {
 public convenience init(systemDictPath: String, userDictPaths: [String], resourceDir: String)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_constructor_sudachidictionary_new(
         FfiConverterString.lower(systemDictPath),
         FfiConverterSequenceString.lower(userDictPaths),
-        FfiConverterString.lower(resourceDir),$0
+        FfiConverterString.lower(resourceDir),uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -668,7 +737,7 @@ public func FfiConverterTypeSudachiDictionary_lift(_ handle: UInt64) throws -> S
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSudachiDictionary_lower(_ value: SudachiDictionary) -> UInt64 {
+@Sendable public func FfiConverterTypeSudachiDictionary_lower(_ value: SudachiDictionary) -> UInt64 {
     return FfiConverterTypeSudachiDictionary.lower(value)
 }
 
@@ -780,9 +849,10 @@ open class SudachiTokenizer: SudachiTokenizerProtocol, @unchecked Sendable {
 public convenience init(dictionary: SudachiDictionary, mode: SplitMode)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_constructor_sudachitokenizer_new(
         FfiConverterTypeSudachiDictionary_lower(dictionary),
-        FfiConverterTypeSplitMode_lower(mode),$0
+        FfiConverterTypeSplitMode_lower(mode),uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -805,9 +875,10 @@ public convenience init(dictionary: SudachiDictionary, mode: SplitMode)throws  {
      */
 open func tokenize(text: String)throws  -> [Morpheme]  {
     return try  FfiConverterSequenceTypeMorpheme.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(text),$0
+        FfiConverterString.lower(text),uniffiCallStatus
     )
 })
 }
@@ -822,9 +893,10 @@ open func tokenize(text: String)throws  -> [Morpheme]  {
      */
 open func tokenizeLite(text: String)throws  -> [MorphemeLite]  {
     return try  FfiConverterSequenceTypeMorphemeLite.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize_lite(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(text),$0
+        FfiConverterString.lower(text),uniffiCallStatus
     )
 })
 }
@@ -834,10 +906,11 @@ open func tokenizeLite(text: String)throws  -> [MorphemeLite]  {
      */
 open func tokenizeLiteWithMode(text: String, mode: SplitMode)throws  -> [MorphemeLite]  {
     return try  FfiConverterSequenceTypeMorphemeLite.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize_lite_with_mode(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(text),
-        FfiConverterTypeSplitMode_lower(mode),$0
+        FfiConverterTypeSplitMode_lower(mode),uniffiCallStatus
     )
 })
 }
@@ -851,9 +924,10 @@ open func tokenizeLiteWithMode(text: String, mode: SplitMode)throws  -> [Morphem
      */
 open func tokenizeMany(texts: [String])throws  -> [[MorphemeLite]]  {
     return try  FfiConverterSequenceSequenceTypeMorphemeLite.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize_many(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(texts),$0
+        FfiConverterSequenceString.lower(texts),uniffiCallStatus
     )
 })
 }
@@ -863,10 +937,11 @@ open func tokenizeMany(texts: [String])throws  -> [[MorphemeLite]]  {
      */
 open func tokenizeManyWithMode(texts: [String], mode: SplitMode)throws  -> [[MorphemeLite]]  {
     return try  FfiConverterSequenceSequenceTypeMorphemeLite.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize_many_with_mode(
             self.uniffiCloneHandle(),
         FfiConverterSequenceString.lower(texts),
-        FfiConverterTypeSplitMode_lower(mode),$0
+        FfiConverterTypeSplitMode_lower(mode),uniffiCallStatus
     )
 })
 }
@@ -878,10 +953,11 @@ open func tokenizeManyWithMode(texts: [String], mode: SplitMode)throws  -> [[Mor
      */
 open func tokenizeWithMode(text: String, mode: SplitMode)throws  -> [Morpheme]  {
     return try  FfiConverterSequenceTypeMorpheme.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_method_sudachitokenizer_tokenize_with_mode(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(text),
-        FfiConverterTypeSplitMode_lower(mode),$0
+        FfiConverterTypeSplitMode_lower(mode),uniffiCallStatus
     )
 })
 }
@@ -927,7 +1003,7 @@ public func FfiConverterTypeSudachiTokenizer_lift(_ handle: UInt64) throws -> Su
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSudachiTokenizer_lower(_ value: SudachiTokenizer) -> UInt64 {
+@Sendable public func FfiConverterTypeSudachiTokenizer_lower(_ value: SudachiTokenizer) -> UInt64 {
     return FfiConverterTypeSudachiTokenizer.lower(value)
 }
 
@@ -1084,7 +1160,7 @@ public func FfiConverterTypeMorpheme_lift(_ buf: RustBuffer) throws -> Morpheme 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMorpheme_lower(_ value: Morpheme) -> RustBuffer {
+@Sendable public func FfiConverterTypeMorpheme_lower(_ value: Morpheme) -> RustBuffer {
     return FfiConverterTypeMorpheme.lower(value)
 }
 
@@ -1185,12 +1261,11 @@ public func FfiConverterTypeMorphemeLite_lift(_ buf: RustBuffer) throws -> Morph
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMorphemeLite_lower(_ value: MorphemeLite) -> RustBuffer {
+@Sendable public func FfiConverterTypeMorphemeLite_lower(_ value: MorphemeLite) -> RustBuffer {
     return FfiConverterTypeMorphemeLite.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * Sudachi split granularity.
  *
@@ -1274,7 +1349,7 @@ public func FfiConverterTypeSplitMode_lift(_ buf: RustBuffer) throws -> SplitMod
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSplitMode_lower(_ value: SplitMode) -> RustBuffer {
+@Sendable public func FfiConverterTypeSplitMode_lower(_ value: SplitMode) -> RustBuffer {
     return FfiConverterTypeSplitMode.lower(value)
 }
 
@@ -1286,7 +1361,8 @@ public func FfiConverterTypeSplitMode_lower(_ value: SplitMode) -> RustBuffer {
  * Note: case names surface in Swift exactly as written here
  * (`.DictionaryNotFound`, …) — UniFFI does not lowercase error enum cases.
  */
-public enum SudachiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+public 
+enum SudachiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
@@ -1391,7 +1467,7 @@ public func FfiConverterTypeSudachiError_lift(_ buf: RustBuffer) throws -> Sudac
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSudachiError_lower(_ value: SudachiError) -> RustBuffer {
+@Sendable public func FfiConverterTypeSudachiError_lower(_ value: SudachiError) -> RustBuffer {
     return FfiConverterTypeSudachiError.lower(value)
 }
 
@@ -1526,8 +1602,9 @@ fileprivate struct FfiConverterSequenceSequenceTypeMorphemeLite: FfiConverterRus
  */
 public func katakanaToHiragana(s: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_sudachi_swift_fn_func_katakana_to_hiragana(
-        FfiConverterString.lower(s),$0
+        FfiConverterString.lower(s),uniffiCallStatus
     )
 })
 }
@@ -1541,37 +1618,37 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_sudachi_swift_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_sudachi_swift_checksum_func_katakana_to_hiragana() != 51498) {
+    if (uniffi_sudachi_swift_checksum_func_katakana_to_hiragana() != 10277) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize() != 50583) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize() != 26277) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_lite() != 25636) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_lite() != 13591) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_lite_with_mode() != 25613) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_lite_with_mode() != 59218) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_many() != 65364) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_many() != 62483) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_many_with_mode() != 51213) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_many_with_mode() != 16159) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_with_mode() != 12849) {
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize_with_mode() != 14631) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_constructor_sudachidictionary_new() != 33628) {
+    if (uniffi_sudachi_swift_checksum_constructor_sudachidictionary_new() != 59045) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_sudachi_swift_checksum_constructor_sudachitokenizer_new() != 33275) {
+    if (uniffi_sudachi_swift_checksum_constructor_sudachitokenizer_new() != 18373) {
         return InitializationResult.apiChecksumMismatch
     }
 
