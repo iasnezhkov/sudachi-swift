@@ -6,15 +6,37 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
+Backwards-compatible update on `sudachi.rs 0.7.0` verified against `SudachiDict v20261015`. Adds Mac Catalyst and visionOS slices, additive `sudachi.rs` 0.7 dictionary and text-normalization APIs, embedded resource fallback, hot-path improvements, and dependency security fixes.
+
+### Added
+- **Mac Catalyst and visionOS slices:** `Sudachi.xcframework` now ships six Apple arm64 dynamic frameworks (iOS device, iOS simulator, Mac Catalyst 17+, macOS 14+, visionOS 1+ device, and visionOS 1+ simulator), each with a matching `.dSYM` and `LC_BUILD_VERSION` / `Info.plist` verification in `scripts/build-ios.sh`. Both `Package.swift` manifests declare `.visionOS(.v1)`.
+- **Additive `sudachi.rs` / `SudachiPy` 0.7 APIs:**
+  - `SudachiDictionary.openEmbedded(systemDictionary:userDictionaries:)` (and path-based `openEmbedded(systemDictPath:userDictPaths:)`) to load a dictionary using only the default resource files embedded in `sudachi.rs`.
+  - `SudachiDictionary.tokenizer(mode:)` factory (defaults to `.c`), matching `SudachiTokenizer(dictionary:mode:)`.
+  - `SudachiDictionary.lookup(surface:)` (indexed lookup with query normalization) and `lookupAllEntries(surface:)` (full public lexicon scan).
+  - `SudachiDictionary.posOf(posId:)` to resolve a 6-component POS array from a `posId` (such as `MorphemeLite.posId`).
+  - `SudachiDictionary.textNormalizer()` and standalone `SudachiTextNormalizer()` for pre-tokenization input normalization without running morphological analysis.
+  - `SudachiDictionary.oovMorpheme(posId:surface:reading:normalizedForm:dictionaryForm:)` for constructing grammar-validated OOV morphemes.
+  - `SudachiTokenizer.mode()` to inspect the tokenizer's configured default split mode.
+- `cargo audit --deny unsound` check in CI.
+
+### Changed
+- **Embedded config and `.def` fallback:** the wrapper now uses `ConfigBuilder::from_embedded()` (removing the bundled `default_config.json`) and appends `PathResolver::push_embedded()` behind the caller's resource directory. Custom `char.def`, `unk.def`, and `rewrite.def` files next to the dictionary still take precedence when present; missing files fall back to the defaults embedded in `sudachi.rs`.
+- **Tokenizer guards and hot-path efficiency:** `SudachiTokenizer` restores `Mode` and `InfoSubset` via an RAII guard so errors or panics cannot leak state across calls. `tokenizeLite*` and `tokenizeMany*` decode only the `InfoSubset` fields `MorphemeLite` consumes and reuse one `MorphemeList` across batches.
+- **Dependencies and build toolchain:**
+  - Switched `sudachi` in `crates/sudachi-swift-uniffi/Cargo.toml` to a direct Cargo `git` + `rev` pin on `v0.7.0` (`5de0410b`), removing `third_party/sudachi.rs.pin` and `scripts/fetch-sudachi-rs.sh`.
+  - Upgraded `uniffi` to `0.33.0` and `parking_lot` to `0.13.0` (declaring `rust-version = "1.95"`), and regenerated `Sudachi.swift`.
+  - Updated `Cargo.lock` to resolve `RUSTSEC-2026-0186` (`memmap2 0.9.12`), `RUSTSEC-2026-0190` (`anyhow 1.0.105`), and `RUSTSEC-2026-0486` (`rustix 1.1.6`).
+  - Moved CI and release workflows to `macos-26` (keeping deployment floors at iOS 17 / macOS 14 / visionOS 1), pinned CI and docs to `SudachiDict v20261015`, and added a generated-bindings drift check (`git diff --exit-code`) to both workflows.
+- Updated `NOTICE` to document `uniffi_core` (MPL-2.0, linked into the framework binary) and `rewrite.def`.
+
 ### Fixed
-- `scripts/fetch-dictionary.sh` no longer trips over what an earlier run left
-  in `dictionaries/`. It took the first `sudachi-dictionary-*` directory it
-  found as the one it had just unpacked, so a leftover from an interrupted run
-  could be installed as the dictionary and still exit 0. The next run then
-  stopped at unzip's overwrite prompt. Downloads now unpack in a private
-  directory that is removed on any exit, including Ctrl-C. A dictionary in the
-  wrong format is replaced only once its successor is unpacked, so a failed
-  download no longer deletes it.
+- `scripts/fetch-dictionary.sh` no longer trips over what an earlier run left in `dictionaries/`. It took the first `sudachi-dictionary-*` directory it found as the one it had just unpacked, so a leftover from an interrupted run could be installed as the dictionary and still exit 0. The next run then stopped at unzip's overwrite prompt. Downloads now unpack in a private directory that is removed on any exit, including Ctrl-C. A dictionary in the wrong format is replaced only once its successor is unpacked, so a failed download no longer deletes it.
+- `scripts/fetch-dictionary.sh` now checks the v1 `.dic` header date when an explicit version argument is passed, replacing an older cached dictionary instead of skipping the download.
+- `SudachiDictionary(systemDictionary:userDictionaries:)` now converts file URLs with `path(percentEncoded: false)` so paths containing spaces or non-ASCII characters load reliably, and `Morpheme.range(in:)` advances the upper scalar index from `lower` instead of re-walking from `startIndex`.
+- `SudachiError::classify` now maps `NoOOVPluginProvided`, `PluginError`, `InvalidCharacterCategoryType`, `InvalidPartOfSpeech`, `InvalidUtf16FromNom`, and `NomParseError` to `.ConfigInvalid` or `.DictionaryInvalid` instead of falling back to `.Tokenization`.
 
 ## [0.3.0] - 2026-09-28
 
@@ -148,7 +170,8 @@ First public release.
   hand-written layers; manual release workflow that rewrites the binary
   target URL/checksum atomically with the tag.
 
-[Unreleased]: https://github.com/iasnezhkov/sudachi-swift/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/iasnezhkov/sudachi-swift/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/iasnezhkov/sudachi-swift/releases/tag/v0.3.1
 [0.3.0]: https://github.com/iasnezhkov/sudachi-swift/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iasnezhkov/sudachi-swift/releases/tag/v0.2.0
 [0.1.1]: https://github.com/iasnezhkov/sudachi-swift/releases/tag/v0.1.1
