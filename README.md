@@ -3,7 +3,7 @@
 [![CI](https://github.com/iasnezhkov/sudachi-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/iasnezhkov/sudachi-swift/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Platforms: iOS 17+ | macOS 14+](https://img.shields.io/badge/Platforms-iOS_17%2B_|_macOS_14%2B-lightgrey)](Package.swift)
+[![Platforms: iOS 17+ | macOS 14+ | visionOS 1+](https://img.shields.io/badge/Platforms-iOS_17%2B_|_macOS_14%2B_|_visionOS_1%2B-lightgrey)](Package.swift)
 
 Swift bindings for [Sudachi](https://github.com/WorksApplications/sudachi.rs) —
 the Japanese morphological analyzer from Works Applications — generated via
@@ -13,8 +13,8 @@ Tokenization runs **on-device**: no server round-trip, no fork of sudachi.rs.
 The same way [SudachiPy](https://github.com/WorksApplications/sudachi.rs/tree/develop/python)
 gives Sudachi to Python, this package gives it to Swift.
 
-- **Targets:** iOS / iPadOS 17+, macOS 14+ (Apple Silicon; see
-  [Building from source](#building-from-source) for Intel).
+- **Targets:** iOS / iPadOS 17+, macOS 14+, Mac Catalyst 17+, visionOS 1+
+  (Apple Silicon; see [Building from source](#building-from-source) for Intel).
 - **Distribution:** Swift Package Manager, with the Rust core shipped as a
   prebuilt binary `.xcframework` — a dynamic framework per slice, each with its
   `.dSYM` so crash reports symbolicate.
@@ -186,7 +186,8 @@ source):
 # 1. Rust toolchain + Apple targets
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin \
+  aarch64-apple-ios-macabi aarch64-apple-visionos aarch64-apple-visionos-sim
 
 # 2. Clone (no submodules; Cargo fetches the pinned sudachi.rs rev directly)
 git clone https://github.com/iasnezhkov/sudachi-swift.git

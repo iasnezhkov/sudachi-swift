@@ -73,12 +73,13 @@ several tokenizers rather than relying on a single one.
 
 ## Build & distribution (summary)
 
-- `scripts/build-ios.sh` cross-compiles the wrapper for three Apple targets —
-  all arm64: iOS device, iOS simulator, macOS (x86_64/Intel slices are
-  intentionally dropped; they'd roughly double the artifact, and Intel Macs can
-  build from source) — runs `uniffi-bindgen`, wraps each cdylib in a
-  `sudachi_swiftFFI.framework` with its own `.dSYM`, verifies the slices, and
-  assembles `build/Sudachi.xcframework`.
+- `scripts/build-ios.sh` cross-compiles the wrapper for six Apple arm64
+  targets: iOS device, iOS simulator, macOS, Mac Catalyst, visionOS device, and
+  visionOS simulator (x86_64/Intel slices are dropped to keep the artifact
+  compact; Intel Macs can build from source). It runs `uniffi-bindgen`, wraps
+  each cdylib in a `sudachi_swiftFFI.framework` with its own `.dSYM`, verifies
+  every slice (dylib, Mach-O `LC_BUILD_VERSION`, no `__LLVM` bitcode, exported
+  FFI symbols, matching dSYM UUID), and assembles `build/Sudachi.xcframework`.
 - The slices are **dynamic** frameworks, not static archives: Xcode's previews
   JIT cannot materialise symbols out of archive members, so a statically linked
   consumer loses every `#Preview` that touches the tokenizer.
