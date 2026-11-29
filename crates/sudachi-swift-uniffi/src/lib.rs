@@ -24,16 +24,20 @@ use thiserror::Error;
 use sudachi::analysis::mlist::MorphemeList;
 use sudachi::analysis::stateful_tokenizer::StatefulTokenizer;
 use sudachi::analysis::Mode as SudachiMode;
-use sudachi::config::{ConfigBuilder, PathResolver};
+use sudachi::config::{ConfigBuilder, ConfigError, PathResolver};
 use sudachi::dic::dictionary::JapaneseDictionary;
+use sudachi::dic::subset::InfoSubset;
 
 uniffi::include_scaffolding!("sudachi_swift");
 
-/// Default `sudachi.json` baked into the binary. Source:
-/// `third_party/sudachi.rs/resources/sudachi.json` (Apache-2.0). Plugin
-/// classes here all use bundled implementations — on iOS the DSO fallback
-/// is gracefully disabled (`sudachi/src/plugin/loader.rs:70-82`).
-const DEFAULT_CONFIG_JSON: &[u8] = include_bytes!("default_config.json");
+/// WordInfo fields needed by `MorphemeLite` (`surface`, `dictionary_form`,
+/// `reading_form`, `part_of_speech`, `pos_id`). Skipping unused fields
+/// (`NORMALIZED_FORM`, `SYNONYM_GROUP_IDS`, `USER_DATA`) avoids decoding them
+/// on hot lite and batch paths.
+const LITE_SUBSET: InfoSubset = InfoSubset::POS_ID
+    .union(InfoSubset::HEADWORD)
+    .union(InfoSubset::DICTIONARY_FORM)
+    .union(InfoSubset::READING_FORM);
 
 // ----- Errors -----
 
@@ -72,16 +76,24 @@ impl SudachiError {
                     Self::DictionaryInvalid { message }
                 }
             }
-            S::ConfigError(_) => Self::ConfigInvalid { message },
+            S::ConfigError(_) | S::PluginError(_) | S::NoOOVPluginProvided | S::SerdeError(_) => {
+                Self::ConfigInvalid { message }
+            }
             S::InvalidHeader(_)
             | S::InvalidDescription(_)
             | S::DictionaryCompatibility(_)
             | S::ConnectionMatrixMissing
             | S::LexiconSetError(_)
             | S::InvalidCharacterCategory(_)
+            | S::InvalidCharacterCategoryType(_)
             | S::InvalidDataFormat(..)
             | S::InvalidDictionaryGrammar
-            | S::DictionaryCompilationError(_) => Self::DictionaryInvalid { message },
+            | S::DictionaryCompilationError(_)
+            | S::InvalidPartOfSpeech(_)
+            | S::WordInfo(_)
+            | S::InvalidUtf16FromNom
+            | S::NomParseError(_)
+            | S::FromUtf16(_) => Self::DictionaryInvalid { message },
             _ => Self::Tokenization { message },
         }
     }
@@ -160,13 +172,15 @@ impl SudachiDictionary {
         // naming the offending path, before we ever touch the loader.
         Self::validate_paths(&system_dict_path, &user_dict_paths, &resource_dir)?;
 
-        // sudachi.rs 0.7 (#346) replaced `ConfigBuilder::resource_path` with a
-        // `PathResolver`: resource files (`char.def`, `unk.def`, `rewrite.def`, …)
-        // are resolved against the resolver's roots. Root it at the caller's
-        // resource dir to preserve the previous single-directory behavior.
-        let builder = Self::config_builder(DEFAULT_CONFIG_JSON)?
+        // Resolve resource files (`char.def`, `unk.def`, `rewrite.def`) from
+        // the caller's resource directory first, falling back to the defaults
+        // embedded in sudachi.rs 0.7 when any file is absent on disk.
+        let mut resolver = PathResolver::from_path(PathBuf::from(&resource_dir));
+        resolver.push_embedded();
+
+        let builder = Self::map_config_result(ConfigBuilder::from_embedded())?
             .system_dict(PathBuf::from(&system_dict_path))
-            .with_resolver(PathResolver::from_path(PathBuf::from(&resource_dir)));
+            .with_resolver(resolver);
         let builder = Self::apply_user_dicts(builder, &user_dict_paths);
 
         let config = builder.build();
@@ -217,18 +231,57 @@ impl SudachiDictionary {
         builder
     }
 
-    /// Parse a `sudachi.json` byte blob into a `ConfigBuilder`, mapping a parse
-    /// failure onto `ConfigInvalid`. Extracted from `new` so the error mapping
-    /// is unit-testable — at runtime `new` only ever feeds it the valid baked
-    /// `DEFAULT_CONFIG_JSON`, so its error arm is otherwise unreachable.
-    fn config_builder(config_json: &[u8]) -> Result<ConfigBuilder, SudachiError> {
-        ConfigBuilder::from_bytes(config_json).map_err(|e| SudachiError::ConfigInvalid {
+    /// Map a `ConfigError` from `ConfigBuilder` onto `SudachiError::ConfigInvalid`.
+    /// Extracted from `new` so the error mapping is unit-testable (at runtime
+    /// `ConfigBuilder::from_embedded()` always parses valid embedded JSON).
+    fn map_config_result(
+        res: Result<ConfigBuilder, ConfigError>,
+    ) -> Result<ConfigBuilder, SudachiError> {
+        res.map_err(|e| SudachiError::ConfigInvalid {
             message: format!("{e}"),
         })
     }
 }
 
 // ----- Tokenizer -----
+
+/// RAII guard that restores a `StatefulTokenizer`'s mode and `InfoSubset` when
+/// dropped, so neither leaks across calls even if tokenization returns an error
+/// or panics and unwinds across the FFI boundary.
+struct TokenizerGuard<'a> {
+    tok: &'a mut StatefulTokenizer<Arc<JapaneseDictionary>>,
+    prev_mode: Option<SudachiMode>,
+    prev_subset: Option<InfoSubset>,
+}
+
+impl<'a> TokenizerGuard<'a> {
+    fn new(
+        tok: &'a mut StatefulTokenizer<Arc<JapaneseDictionary>>,
+        mode: Option<SplitMode>,
+        subset: Option<InfoSubset>,
+    ) -> Self {
+        // Set mode before subset so `set_subset` merges the active mode's
+        // `SPLIT_A` / `SPLIT_B` flags into the subset.
+        let prev_mode = mode.map(|m| tok.set_mode(m.into()));
+        let prev_subset = subset.map(|s| tok.set_subset(s));
+        Self {
+            tok,
+            prev_mode,
+            prev_subset,
+        }
+    }
+}
+
+impl Drop for TokenizerGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(m) = self.prev_mode {
+            let _ = self.tok.set_mode(m);
+        }
+        if let Some(s) = self.prev_subset {
+            let _ = self.tok.set_subset(s);
+        }
+    }
+}
 
 pub struct SudachiTokenizer {
     dict: Arc<JapaneseDictionary>,
@@ -242,7 +295,7 @@ impl SudachiTokenizer {
     /// signature change.
     pub fn new(dictionary: Arc<SudachiDictionary>, mode: SplitMode) -> Result<Self, SudachiError> {
         // The underlying stateful tokenizer holds the default mode; `*_with_mode`
-        // calls temporarily override and then restore it (see `tokenize`).
+        // calls temporarily override and restore it via `TokenizerGuard`.
         let tok = StatefulTokenizer::new(dictionary.inner.clone(), mode.into());
         Ok(Self {
             dict: dictionary.inner.clone(),
@@ -251,8 +304,8 @@ impl SudachiTokenizer {
     }
 
     pub fn tokenize(&self, text: String) -> Result<Vec<Morpheme>, SudachiError> {
-        // Invariant: outside a `*_with_mode` call the underlying tokenizer is
-        // always at `default_mode`, so the default path needs no mode juggling.
+        // Invariant: outside a guarded call the underlying tokenizer is always
+        // at its default mode and `InfoSubset::all()`.
         let mut tok = self.tok.lock();
         Self::run_full(&self.dict, &mut tok, &text)
     }
@@ -263,12 +316,8 @@ impl SudachiTokenizer {
         mode: SplitMode,
     ) -> Result<Vec<Morpheme>, SudachiError> {
         let mut tok = self.tok.lock();
-        let restore = tok.set_mode(mode.into());
-        let out = Self::run_full(&self.dict, &mut tok, &text);
-        // Restore whether or not tokenization succeeded, so mode never leaks
-        // into the next call.
-        let _ = tok.set_mode(restore);
-        out
+        let guard = TokenizerGuard::new(&mut tok, Some(mode), None);
+        Self::run_full(&self.dict, guard.tok, &text)
     }
 
     // ----- Lean / batch API (additive; existing methods unchanged) -----
@@ -276,7 +325,9 @@ impl SudachiTokenizer {
     /// Lean single-text tokenize. See `MorphemeLite`.
     pub fn tokenize_lite(&self, text: String) -> Result<Vec<MorphemeLite>, SudachiError> {
         let mut tok = self.tok.lock();
-        Self::run_lite(&self.dict, &mut tok, &text)
+        let guard = TokenizerGuard::new(&mut tok, None, Some(LITE_SUBSET));
+        let mut morphemes = MorphemeList::empty(self.dict.clone());
+        Self::run_lite(&mut morphemes, guard.tok, &text)
     }
 
     /// Lean single-text tokenize with an explicit split mode.
@@ -286,10 +337,9 @@ impl SudachiTokenizer {
         mode: SplitMode,
     ) -> Result<Vec<MorphemeLite>, SudachiError> {
         let mut tok = self.tok.lock();
-        let restore = tok.set_mode(mode.into());
-        let out = Self::run_lite(&self.dict, &mut tok, &text);
-        let _ = tok.set_mode(restore);
-        out
+        let guard = TokenizerGuard::new(&mut tok, Some(mode), Some(LITE_SUBSET));
+        let mut morphemes = MorphemeList::empty(self.dict.clone());
+        Self::run_lite(&mut morphemes, guard.tok, &text)
     }
 
     /// Batch tokenize using the tokenizer's default mode.
@@ -298,9 +348,14 @@ impl SudachiTokenizer {
         texts: Vec<String>,
     ) -> Result<Vec<Vec<MorphemeLite>>, SudachiError> {
         let mut tok = self.tok.lock();
+        let guard = TokenizerGuard::new(&mut tok, None, Some(LITE_SUBSET));
+        // Reuse one MorphemeList across the batch so `collect_results` swaps
+        // pre-allocated buffers back into `StatefulTokenizer` instead of
+        // reallocating on every string.
+        let mut morphemes = MorphemeList::empty(self.dict.clone());
         let mut out = Vec::with_capacity(texts.len());
         for text in &texts {
-            out.push(Self::run_lite(&self.dict, &mut tok, text)?);
+            out.push(Self::run_lite(&mut morphemes, guard.tok, text)?);
         }
         Ok(out)
     }
@@ -313,20 +368,13 @@ impl SudachiTokenizer {
         mode: SplitMode,
     ) -> Result<Vec<Vec<MorphemeLite>>, SudachiError> {
         let mut tok = self.tok.lock();
-        let restore = tok.set_mode(mode.into());
+        let guard = TokenizerGuard::new(&mut tok, Some(mode), Some(LITE_SUBSET));
+        let mut morphemes = MorphemeList::empty(self.dict.clone());
         let mut out = Vec::with_capacity(texts.len());
-        let mut result = Ok(());
         for text in &texts {
-            match Self::run_lite(&self.dict, &mut tok, text) {
-                Ok(v) => out.push(v),
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            }
+            out.push(Self::run_lite(&mut morphemes, guard.tok, text)?);
         }
-        let _ = tok.set_mode(restore);
-        result.map(|()| out)
+        Ok(out)
     }
 
     /// Tokenize one string into full `Morpheme`s with the tokenizer already
@@ -366,17 +414,15 @@ impl SudachiTokenizer {
         Ok(result)
     }
 
-    /// Tokenize one string into `MorphemeLite` with the tokenizer already
-    /// locked and its mode already set.
+    /// Tokenize one string into `MorphemeLite` using a caller-owned
+    /// `MorphemeList` (reused across strings in batch calls).
     fn run_lite(
-        dict: &Arc<JapaneseDictionary>,
+        morphemes: &mut MorphemeList<Arc<JapaneseDictionary>>,
         tok: &mut StatefulTokenizer<Arc<JapaneseDictionary>>,
         text: &str,
     ) -> Result<Vec<MorphemeLite>, SudachiError> {
         tok.reset().push_str(text);
         tok.do_tokenize()?;
-
-        let mut morphemes = MorphemeList::empty(dict.clone());
         morphemes.collect_results(tok)?;
 
         let result = morphemes
@@ -600,10 +646,40 @@ mod tests {
     }
 
     #[test]
-    fn config_builder_rejects_malformed_json() {
+    fn extra_config_and_dictionary_variants_classify_accurately() {
+        // Config/plugin load variants -> ConfigInvalid.
+        for err in [
+            sudachi::error::SudachiError::NoOOVPluginProvided,
+            sudachi::error::SudachiError::PluginError(
+                sudachi::plugin::PluginError::InvalidDataFormat("bad plugin".to_string()),
+            ),
+        ] {
+            assert!(matches!(
+                SudachiError::from(err),
+                SudachiError::ConfigInvalid { .. }
+            ));
+        }
+
+        // Additional dictionary-structure variants -> DictionaryInvalid.
+        for err in [
+            sudachi::error::SudachiError::InvalidCharacterCategoryType("BAD".to_string()),
+            sudachi::error::SudachiError::InvalidPartOfSpeech("bad pos".to_string()),
+            sudachi::error::SudachiError::InvalidUtf16FromNom,
+            sudachi::error::SudachiError::NomParseError("eof".to_string()),
+        ] {
+            assert!(matches!(
+                SudachiError::from(err),
+                SudachiError::DictionaryInvalid { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn map_config_result_rejects_malformed_json() {
         // Exercises the ConfigInvalid mapping on the config-parse error arm that
-        // `new` never reaches at runtime (its baked config is always valid).
-        let result = SudachiDictionary::config_builder(b"definitely not json");
+        // `new` never reaches at runtime (ConfigBuilder::from_embedded always parses).
+        let result =
+            SudachiDictionary::map_config_result(ConfigBuilder::from_bytes(b"definitely not json"));
         assert!(matches!(result, Err(SudachiError::ConfigInvalid { .. })));
     }
 
@@ -629,8 +705,8 @@ mod tests {
     fn apply_user_dicts_registers_paths_without_loading() {
         // Wiring a user-dict path only registers it in the config; it must not
         // require the file to exist (loading happens later, in from_cfg).
-        let builder =
-            SudachiDictionary::config_builder(DEFAULT_CONFIG_JSON).expect("baked config parses");
+        let builder = SudachiDictionary::map_config_result(ConfigBuilder::from_embedded())
+            .expect("embedded config parses");
         let wired =
             SudachiDictionary::apply_user_dicts(builder, &["/nonexistent/user.dic".to_string()]);
         let _ = wired.build(); // succeeds — no file access — proving it only registered the path

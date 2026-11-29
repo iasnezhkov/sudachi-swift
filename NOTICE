@@ -24,10 +24,9 @@ statically links Rust crates including:
   Source code for the pinned uniffi version is available upstream at the URL
   above (and locked in Cargo.lock).
 
-The default runtime configuration embedded in the binary
-(crates/sudachi-swift-uniffi/src/default_config.json) is derived from
-sudachi.rs's resources/sudachi.json (Apache-2.0). The auxiliary resource
-files char.def, unk.def, and rewrite.def used at runtime also originate
+The default runtime configuration (`sudachi.json`) and fallback resource files
+(`char.def`, `unk.def`, `rewrite.def`) are embedded directly by sudachi.rs
+(Apache-2.0). External copies placed in a resource directory also originate
 from sudachi.rs (Apache-2.0).
 
 ================================================================================

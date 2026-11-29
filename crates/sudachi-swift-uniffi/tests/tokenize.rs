@@ -147,9 +147,25 @@ fn overlong_input_errors_on_every_path() {
         .is_err());
     assert!(tok.tokenize_many(vec![huge.clone()]).is_err());
 
-    // Batch-with-mode must propagate the first item's error (covers the break
-    // arm) and still restore the default mode afterwards.
+    // Batch-with-mode must propagate the first item's error (covers early
+    // return through TokenizerGuard) and still restore the default mode.
     let batch = tok.tokenize_many_with_mode(vec!["ok".to_string(), huge], SplitMode::A);
     assert!(batch.is_err());
     assert!(tok.tokenize("今日".to_string()).is_ok());
+}
+
+#[test]
+fn embedded_resources_fallback_when_dir_has_no_def_files() {
+    require_dict!();
+    let empty_res = std::env::temp_dir().join("sudachi_swift_empty_res_dir");
+    let _ = std::fs::create_dir_all(&empty_res);
+
+    let sys_dic = format!("{}/system_core.dic", resource_dir());
+    let dict = SudachiDictionary::new(sys_dic, vec![], empty_res.to_string_lossy().into_owned())
+        .expect("embedded char.def/unk.def/rewrite.def fallback should load");
+    let tok = SudachiTokenizer::new(Arc::new(dict), SplitMode::C).unwrap();
+    let ms = tok.tokenize("今日は良い天気ですね。".to_string()).unwrap();
+    assert!(!ms.is_empty());
+
+    let _ = std::fs::remove_dir(&empty_res);
 }

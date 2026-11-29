@@ -36,9 +36,9 @@ extension SudachiDictionary {
         userDictionaries: [URL] = []
     ) throws {
         try self.init(
-            systemDictPath: systemDictionary.path,
-            userDictPaths: userDictionaries.map(\.path),
-            resourceDir: systemDictionary.deletingLastPathComponent().path
+            systemDictPath: systemDictionary.path(percentEncoded: false),
+            userDictPaths: userDictionaries.map { $0.path(percentEncoded: false) },
+            resourceDir: systemDictionary.deletingLastPathComponent().path(percentEncoded: false)
         )
     }
 }
@@ -59,13 +59,13 @@ extension Morpheme {
     /// Returns `nil` if the offsets fall outside `text` (e.g. the morpheme came
     /// from a different string).
     public func range(in text: String) -> Range<String.Index>? {
+        guard begin <= end else { return nil }
         let scalars = text.unicodeScalars
         guard
             let lower = scalars.index(
                 scalars.startIndex, offsetBy: Int(begin), limitedBy: scalars.endIndex),
             let upper = scalars.index(
-                scalars.startIndex, offsetBy: Int(end), limitedBy: scalars.endIndex),
-            lower <= upper
+                lower, offsetBy: Int(end - begin), limitedBy: scalars.endIndex)
         else { return nil }
         return lower..<upper
     }

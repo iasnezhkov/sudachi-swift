@@ -44,7 +44,7 @@ additive:**
 
 | Custom element | What it is | Why it exists |
 |---|---|---|
-| **Baked-in `default_config.json`** | `sudachi.json` embedded into the binary via `include_bytes!` | iOS can't load a config file or a plugin `.dylib`; we ship a config that uses only bundled plugin implementations, so the tokenizer "just works" on-device. |
+| **Embedded default config + resource fallback** | Uses `ConfigBuilder::from_embedded()` and appends `PathResolver::push_embedded()` behind the caller's resource directory | iOS apps cannot load plugin `.dylib`s and shouldn't break if `.def` files are missing; custom `.def` files in the resource directory still take precedence when present. |
 | **`SudachiError` taxonomy** | 4 cases (`DictionaryNotFound` / `DictionaryInvalid` / `ConfigInvalid` / `Tokenization`), `LocalizedError` in Swift | sudachi.rs surfaces one opaque error; we classify it into actionable cases by matching on the error **variants** (`Io`/`ConfigError`/`InvalidHeader`/…), unwrapping `ErrWithContext`. Paths are also validated up front so a missing file is a precise `DictionaryNotFound`. |
 | **`Morpheme` value type** | A flattened DTO copying 10 fields out of sudachi's borrowed `Morpheme` | Borrowed morphemes can't cross the FFI boundary; we own a plain struct. |
 | **Codepoint offsets** | `begin`/`end` use `begin_c()`/`end_c()`, not byte offsets | Swift `String` is scalar/grapheme-indexed; byte offsets misalign on every kanji. This is the single most important correctness choice. |
