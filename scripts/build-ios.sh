@@ -35,6 +35,7 @@ FW_BUNDLE_ID="io.github.iasnezhkov.sudachi-swift.ffi"
 # Keep in sync with the platforms in Package.swift.
 IOS_MIN="17.0"
 MACOS_MIN="14.0"
+VISIONOS_MIN="1.0"
 
 CRATE_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n1)"
 if [ -z "$CRATE_VERSION" ]; then
@@ -45,13 +46,16 @@ fi
 FW_SHORT_VERSION="${CRATE_VERSION%%-*}"
 FW_SHORT_VERSION="${FW_SHORT_VERSION%%+*}"
 
-# Apple Silicon only: arm64 device, arm64 simulator, arm64 macOS. The x86_64
-# (Intel) slices are intentionally dropped — it roughly halves the artifact, and
-# Intel Macs can build from source if ever needed.
+# Apple Silicon only: iOS device/simulator, macOS, Mac Catalyst, visionOS
+# device/simulator. The x86_64 (Intel) slices are intentionally dropped to keep
+# the xcframework compact; Intel Macs can build from source if ever needed.
 SLICES=(
   "aarch64-apple-ios ios iphoneos"
   "aarch64-apple-ios-sim sim iphonesimulator"
   "aarch64-apple-darwin macos macosx"
+  "aarch64-apple-ios-macabi catalyst maccatalyst"
+  "aarch64-apple-visionos visionos xros"
+  "aarch64-apple-visionos-sim visionos-sim xrsimulator"
 )
 
 mkdir -p "$BUILD"
@@ -62,7 +66,8 @@ for slice in "${SLICES[@]}"; do
   read -r triple _ platform <<<"$slice"
   case "$platform" in
     macosx) deployment="MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN" ;;
-    iphoneos | iphonesimulator) deployment="IPHONEOS_DEPLOYMENT_TARGET=$IOS_MIN" ;;
+    iphoneos | iphonesimulator | maccatalyst) deployment="IPHONEOS_DEPLOYMENT_TARGET=$IOS_MIN" ;;
+    xros | xrsimulator) deployment="XROS_DEPLOYMENT_TARGET=$VISIONOS_MIN" ;;
     *)
       echo "error: unknown platform '$platform'" >&2
       exit 1
@@ -106,9 +111,12 @@ write_framework_modulemap() {  # <modules-dir>
 write_info_plist() {  # <plist-path> <platform>
   local platform="$2" min_key min_value supported_platform
   case "$platform" in
-    macosx) min_key="LSMinimumSystemVersion" min_value="$MACOS_MIN" supported_platform="MacOSX" ;;
+    # Mac Catalyst frameworks use the macOS-family bundle layout.
+    macosx | maccatalyst) min_key="LSMinimumSystemVersion" min_value="$MACOS_MIN" supported_platform="MacOSX" ;;
     iphoneos) min_key="MinimumOSVersion" min_value="$IOS_MIN" supported_platform="iPhoneOS" ;;
     iphonesimulator) min_key="MinimumOSVersion" min_value="$IOS_MIN" supported_platform="iPhoneSimulator" ;;
+    xros) min_key="MinimumOSVersion" min_value="$VISIONOS_MIN" supported_platform="XROS" ;;
+    xrsimulator) min_key="MinimumOSVersion" min_value="$VISIONOS_MIN" supported_platform="XRSimulator" ;;
     *)
       echo "error: unknown platform '$platform'" >&2
       exit 1
@@ -133,12 +141,32 @@ write_info_plist() {  # <plist-path> <platform>
 EOF
 }
 
-verify_slice() {  # <framework-path> <binary-path>
-  local dsym="$1.dSYM" bin="$2" missing
+verify_slice() {  # <framework-path> <binary-path> <platform>
+  local dsym="$1.dSYM" bin="$2" platform="$3" missing expected_platform actual_platform
   # No `grep -q` in these pipelines: under `set -o pipefail` its early exit
   # SIGPIPEs the producer and fails the pipeline even on a match.
   if ! file "$bin" | grep "dynamically linked shared library" >/dev/null; then
     echo "error: $bin is not a dylib (the previews JIT cannot link static archives)." >&2
+    exit 1
+  fi
+  case "$platform" in
+    macosx) expected_platform=1 ;;
+    iphoneos) expected_platform=2 ;;
+    maccatalyst) expected_platform=6 ;;
+    iphonesimulator) expected_platform=7 ;;
+    xros) expected_platform=11 ;;
+    xrsimulator) expected_platform=12 ;;
+    *)
+      echo "error: unknown platform '$platform'" >&2
+      exit 1
+      ;;
+  esac
+  actual_platform="$(otool -l "$bin" | awk '
+    /cmd LC_BUILD_VERSION/ { in_bv = 1; next }
+    in_bv && /^[[:space:]]*platform / { if (!seen) { print $2; seen = 1 } }
+  ')"
+  if [ "$actual_platform" != "$expected_platform" ]; then
+    echo "error: $bin has Mach-O LC_BUILD_VERSION platform '${actual_platform:-unknown}', expected $expected_platform ($platform)." >&2
     exit 1
   fi
   if otool -l "$bin" | grep "segname __LLVM" >/dev/null; then
@@ -173,8 +201,9 @@ build_framework() {  # <target-triple> <slice-dir> <platform>
   local fw="$FRAMEWORKS_DIR/$dir/${FW_NAME}.framework"
   local binary headers modules plist install_id
 
-  if [ "$platform" = "macosx" ]; then
-    # macOS frameworks are versioned bundles; codesign rejects the flat layout.
+  if [ "$platform" = "macosx" ] || [ "$platform" = "maccatalyst" ]; then
+    # macOS-family frameworks (macOS and Mac Catalyst) are versioned bundles;
+    # codesign rejects the flat layout.
     mkdir -p "$fw/Versions/A/Headers" "$fw/Versions/A/Modules" "$fw/Versions/A/Resources"
     ln -s A "$fw/Versions/Current"
     ln -s "Versions/Current/${FW_NAME}" "$fw/${FW_NAME}"
@@ -209,7 +238,7 @@ build_framework() {  # <target-triple> <slice-dir> <platform>
   # Xcode re-signs with the app's identity on embed; this is for local test runs.
   codesign --force --sign - "$fw"
 
-  verify_slice "$fw" "$binary"
+  verify_slice "$fw" "$binary" "$platform"
 }
 
 echo "==> Assembling dynamic frameworks (verifying each slice)"
@@ -224,10 +253,35 @@ for slice in "${SLICES[@]}"; do
   )
 done
 
-echo "==> Building xcframework (ios device + ios sim + macOS, all arm64)"
+echo "==> Building xcframework (iOS, macOS, Mac Catalyst, visionOS; all arm64)"
 XCF="$BUILD/Sudachi.xcframework"
 rm -rf "$XCF"
 xcodebuild -create-xcframework "${XCF_ARGS[@]}" -output "$XCF"
+
+echo "==> Verifying XCFramework Info.plist platform entries"
+python3 - "$XCF/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    libraries = plistlib.load(f)["AvailableLibraries"]
+
+actual = {
+    (item.get("SupportedPlatform"), item.get("SupportedPlatformVariant"))
+    for item in libraries
+}
+expected = {
+    ("ios", None),
+    ("ios", "simulator"),
+    ("ios", "maccatalyst"),
+    ("macos", None),
+    ("xros", None),
+    ("xros", "simulator"),
+}
+missing = expected - actual
+if missing:
+    sys.exit(f"error: XCFramework Info.plist missing expected slices: {sorted(missing)}")
+PY
 
 echo ""
 echo "==> Done."

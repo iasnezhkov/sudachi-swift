@@ -19,12 +19,13 @@ one of three layers:
   ```bash
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
   source "$HOME/.cargo/env"
-  rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+  rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin \
+    aarch64-apple-ios-macabi aarch64-apple-visionos aarch64-apple-visionos-sim
   ```
 
-  The xcframework is **Apple Silicon only** (arm64 device, arm64 simulator,
-  arm64 macOS) — the x86_64/Intel slices are intentionally dropped to roughly
-  halve the artifact.
+  The xcframework is **Apple Silicon only** (arm64 iOS device and simulator,
+  arm64 macOS, arm64 Mac Catalyst, arm64 visionOS device and simulator). The
+  x86_64/Intel slices are intentionally dropped to keep the artifact compact.
 
 ## Local setup
 
