@@ -19,8 +19,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "sudachi_swiftFFI",
-            url: "https://github.com/iasnezhkov/sudachi-swift/releases/download/v0.3.0/Sudachi.xcframework.zip",
-            checksum: "80333eea695a4edab3963e40436ba7dde351aa97859377a3516244a9d906db4e"
+            url: "https://github.com/iasnezhkov/sudachi-swift/releases/download/v0.3.1/Sudachi.xcframework.zip",
+            checksum: "7ed80700dd68500dc1f8b1f7d31b68d1681dac7190f96920ce86e516cddefaab"
         ),
         .target(
             name: "Sudachi",
