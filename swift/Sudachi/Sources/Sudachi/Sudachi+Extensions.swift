@@ -6,19 +6,21 @@ import Foundation
 
 extension SudachiDictionary {
     /// Opens a dictionary directory laid out like the output of
-    /// `scripts/fetch-dictionary.sh` — the system dictionary plus `char.def`,
-    /// `unk.def` and `rewrite.def` sitting next to it:
+    /// `scripts/fetch-dictionary.sh`, with `system_*.dic` and optional
+    /// `char.def`, `unk.def`, and `rewrite.def` files next to it:
     ///
     /// ```
     /// dictionaries/
     /// ├── system_core.dic
-    /// ├── char.def
-    /// ├── unk.def
-    /// └── rewrite.def
+    /// ├── char.def       (optional; falls back to embedded default)
+    /// ├── unk.def        (optional; falls back to embedded default)
+    /// └── rewrite.def    (optional; falls back to embedded default)
     /// ```
     ///
     /// The directory containing `systemDictionary` is used as the resource
-    /// directory. Typical app usage, with the dictionary shipped in the bundle:
+    /// directory. Any `.def` file missing from that directory falls back to the
+    /// default embedded in `sudachi.rs`. Typical app usage, with the dictionary
+    /// shipped in the bundle:
     ///
     /// ```swift
     /// let url = Bundle.main.url(forResource: "system_core", withExtension: "dic",
@@ -39,6 +41,25 @@ extension SudachiDictionary {
             systemDictPath: systemDictionary.path(percentEncoded: false),
             userDictPaths: userDictionaries.map { $0.path(percentEncoded: false) },
             resourceDir: systemDictionary.deletingLastPathComponent().path(percentEncoded: false)
+        )
+    }
+
+    /// Opens a system dictionary and optional user dictionaries using only the
+    /// default resource files (`char.def`, `unk.def`, `rewrite.def`) embedded
+    /// in `sudachi.rs`, without reading any external resource directory.
+    ///
+    /// - Parameters:
+    ///   - systemDictionary: File URL of the `system_*.dic` to load.
+    ///   - userDictionaries: Optional user dictionaries applied on top.
+    /// - Throws: `SudachiError.DictionaryNotFound` or `.DictionaryInvalid` if a
+    ///   dictionary file is missing or malformed.
+    public static func openEmbedded(
+        systemDictionary: URL,
+        userDictionaries: [URL] = []
+    ) throws -> SudachiDictionary {
+        try openEmbedded(
+            systemDictPath: systemDictionary.path(percentEncoded: false),
+            userDictPaths: userDictionaries.map { $0.path(percentEncoded: false) }
         )
     }
 }

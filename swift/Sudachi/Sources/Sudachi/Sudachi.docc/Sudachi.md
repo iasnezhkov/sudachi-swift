@@ -12,10 +12,12 @@ with no server round-trip.
 
 The package does not include a dictionary. Sudachi needs a
 [SudachiDict](https://github.com/WorksApplications/SudachiDict) system
-dictionary (`system_*.dic`) at runtime, with the `char.def`, `unk.def` and
-`rewrite.def` resource files next to it. The
-[README](https://github.com/iasnezhkov/sudachi-swift#the-dictionary) covers
-fetching one, the three editions, and shipping it with an app.
+dictionary (`system_*.dic`) at runtime. External `char.def`, `unk.def`, and
+`rewrite.def` files next to it override the defaults; when absent, the wrapper
+falls back to the defaults embedded in `sudachi.rs`, or you can call
+``SudachiDictionary/openEmbedded(systemDictionary:userDictionaries:)`` directly.
+The [README](https://github.com/iasnezhkov/sudachi-swift#the-dictionary) covers
+fetching a dictionary, the three editions, and shipping one with an app.
 
 ```swift
 import Sudachi
@@ -45,10 +47,11 @@ back into the source string with ``Morpheme/range(in:)``.
 
 - ``SudachiDictionary``
 
-### Tokenizing text
+### Tokenizing and normalizing text
 
 - ``SudachiTokenizer``
 - ``SplitMode``
+- ``SudachiTextNormalizer``
 
 ### Results
 
@@ -66,6 +69,7 @@ The protocols the generated classes conform to, for substituting fakes in tests.
 
 - ``SudachiDictionaryProtocol``
 - ``SudachiTokenizerProtocol``
+- ``SudachiTextNormalizerProtocol``
 
 ### Binding runtime
 

@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sudachi_swift::{
-    katakana_to_hiragana, SplitMode, SudachiDictionary, SudachiError, SudachiTokenizer,
+    katakana_to_hiragana, SplitMode, SudachiDictionary, SudachiError, SudachiTextNormalizer,
+    SudachiTokenizer,
 };
 
 fn resource_dir() -> String {
@@ -168,4 +169,90 @@ fn embedded_resources_fallback_when_dir_has_no_def_files() {
     assert!(!ms.is_empty());
 
     let _ = std::fs::remove_dir(&empty_res);
+}
+
+#[test]
+fn open_embedded_and_tokenizer_factory() {
+    require_dict!();
+    let sys_dic = format!("{}/system_core.dic", resource_dir());
+    let dict = SudachiDictionary::open_embedded(sys_dic, vec![])
+        .expect("embedded resources should load without a resource directory");
+
+    let tok_a = dict.tokenizer(SplitMode::A).unwrap();
+    assert_eq!(tok_a.mode(), SplitMode::A);
+    let tok_c = dict.tokenizer(SplitMode::C).unwrap();
+    assert_eq!(tok_c.mode(), SplitMode::C);
+
+    let parts_a = tok_a.tokenize("国家公務員".to_string()).unwrap();
+    let parts_c = tok_c.tokenize("国家公務員".to_string()).unwrap();
+    assert!(parts_a.len() > parts_c.len());
+}
+
+#[test]
+fn lookup_pos_of_normalizer_and_oov_morpheme() {
+    require_dict!();
+    let sys_dic = format!("{}/system_core.dic", resource_dir());
+    let dict = SudachiDictionary::open_embedded(sys_dic, vec![]).unwrap();
+
+    // Indexed lookup with normalized query.
+    let hits = dict.lookup("友達".to_string()).unwrap();
+    assert!(!hits.is_empty());
+    assert!(hits.iter().any(|m| m.surface == "友達" && !m.is_oov));
+    assert!(dict
+        .lookup("qwertyxyznotaword".to_string())
+        .unwrap()
+        .is_empty());
+
+    // Full scan lookup (single call to keep debug test runtime short).
+    let all_hits = dict.lookup_all_entries("友達".to_string()).unwrap();
+    assert!(!all_hits.is_empty());
+    assert!(all_hits.iter().any(|m| m.surface == "友達" && !m.is_oov));
+
+    // POS lookup matches MorphemeLite.pos_id and returns None out of range.
+    let tok = dict.tokenizer(SplitMode::C).unwrap();
+    let lite = tok.tokenize_lite("勉強".to_string()).unwrap();
+    let pos = dict.pos_of(lite[0].pos_id).expect("valid pos_id");
+    assert_eq!(pos.len(), 6);
+    assert_eq!(pos.join(","), lite[0].part_of_speech);
+    assert!(dict.pos_of(u16::MAX).is_none());
+
+    // Both standalone and dictionary-backed text normalizers.
+    let standalone = SudachiTextNormalizer::new().unwrap();
+    assert_eq!(
+        standalone.normalize("ＡＢＣ　１２３".to_string()).unwrap(),
+        "abc 123"
+    );
+    let normalizer = dict.text_normalizer();
+    let normalized = normalizer.normalize("ＡＢＣ　１２３".to_string()).unwrap();
+    assert_eq!(normalized, "abc 123");
+
+    // OOV morpheme construction: defaulted forms, explicit forms, invalid pos_id.
+    let default_oov = dict
+        .oov_morpheme(lite[0].pos_id, "未知語".to_string(), None, None, None)
+        .unwrap();
+    assert!(default_oov.is_oov);
+    assert_eq!(default_oov.surface, "未知語");
+    assert_eq!(default_oov.reading_form, "未知語");
+    assert_eq!(default_oov.normalized_form, "未知語");
+    assert_eq!(default_oov.dictionary_form, "未知語");
+    assert_eq!(default_oov.part_of_speech, pos);
+
+    let custom_oov = dict
+        .oov_morpheme(
+            lite[0].pos_id,
+            "未知語".to_string(),
+            Some("ミチゴ".to_string()),
+            Some("未知語N".to_string()),
+            Some("未知語D".to_string()),
+        )
+        .unwrap();
+    assert_eq!(custom_oov.reading_form, "ミチゴ");
+    assert_eq!(custom_oov.normalized_form, "未知語N");
+    assert_eq!(custom_oov.dictionary_form, "未知語D");
+
+    let bad_pos = dict.oov_morpheme(u16::MAX, "x".to_string(), None, None, None);
+    assert!(matches!(
+        bad_pos,
+        Err(SudachiError::DictionaryInvalid { .. })
+    ));
 }

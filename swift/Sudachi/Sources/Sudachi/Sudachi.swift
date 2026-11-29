@@ -615,6 +615,54 @@ fileprivate struct FfiConverterString: FfiConverter {
  */
 public protocol SudachiDictionaryProtocol: AnyObject, Sendable {
     
+    /**
+     * Look up indexed morphemes matching `surface` without running full
+     * morphological analysis.
+     *
+     * The query is normalized with this dictionary's input-text plugins before
+     * lookup. User dictionaries are searched before the system dictionary.
+     * Entries not indexed for normal lookup are omitted (use
+     * `lookup_all_entries` to scan every public entry).
+     */
+    func lookup(surface: String) throws  -> [Morpheme]
+    
+    /**
+     * Look up morphemes by scanning every public dictionary entry whose
+     * normalized surface matches `surface`.
+     *
+     * Unlike `lookup`, this also finds entries not indexed for normal lookup
+     * (such as constituent split units). Prefer `lookup` on hot paths because
+     * scanning visits the entire lexicon.
+     */
+    func lookupAllEntries(surface: String) throws  -> [Morpheme]
+    
+    /**
+     * Construct an out-of-vocabulary `Morpheme` for `surface` with the given
+     * `pos_id` and optional reading, normalized, and dictionary forms.
+     *
+     * Any omitted (`nil`) form defaults to `surface`. Throws
+     * `DictionaryInvalid` if `pos_id` is invalid for this dictionary.
+     */
+    func oovMorpheme(posId: UInt16, surface: String, reading: String?, normalizedForm: String?, dictionaryForm: String?) throws  -> Morpheme
+    
+    /**
+     * Return the 6-component part-of-speech tag for `pos_id`, or `nil` if
+     * `pos_id` is out of range for this dictionary.
+     */
+    func posOf(posId: UInt16)  -> [String]?
+    
+    /**
+     * Create a text normalizer configured with this dictionary's input-text
+     * plugins.
+     */
+    func textNormalizer()  -> SudachiTextNormalizer
+    
+    /**
+     * Create a tokenizer over this dictionary with the given default split
+     * `mode`. Equivalent to `SudachiTokenizer(dictionary: self, mode: mode)`.
+     */
+    func tokenizer(mode: SplitMode) throws  -> SudachiTokenizer
+    
 }
 /**
  * A loaded Sudachi dictionary.
@@ -666,7 +714,8 @@ open class SudachiDictionary: SudachiDictionaryProtocol, @unchecked Sendable {
     /**
      * Load a system dictionary (`system_*.dic`), optional user dictionaries,
      * and the resource directory containing `char.def` / `unk.def` /
-     * `rewrite.def`.
+     * `rewrite.def` (missing `.def` files fall back to the defaults embedded
+     * in `sudachi.rs`).
      *
      * All paths are plain filesystem paths. Throws `DictionaryNotFound` /
      * `ConfigInvalid` naming the offending path if anything is missing.
@@ -694,7 +743,122 @@ public convenience init(systemDictPath: String, userDictPaths: [String], resourc
     }
 
     
+    /**
+     * Load a system dictionary (`system_*.dic`) and optional user dictionaries
+     * using only the default resource files (`char.def`, `unk.def`,
+     * `rewrite.def`) embedded in `sudachi.rs`, with no external resource
+     * directory required.
+     */
+public static func openEmbedded(systemDictPath: String, userDictPaths: [String])throws  -> SudachiDictionary  {
+    return try  FfiConverterTypeSudachiDictionary_lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_constructor_sudachidictionary_open_embedded(
+        FfiConverterString.lower(systemDictPath),
+        FfiConverterSequenceString.lower(userDictPaths),uniffiCallStatus
+    )
+})
+}
+    
 
+    
+    /**
+     * Look up indexed morphemes matching `surface` without running full
+     * morphological analysis.
+     *
+     * The query is normalized with this dictionary's input-text plugins before
+     * lookup. User dictionaries are searched before the system dictionary.
+     * Entries not indexed for normal lookup are omitted (use
+     * `lookup_all_entries` to scan every public entry).
+     */
+open func lookup(surface: String)throws  -> [Morpheme]  {
+    return try  FfiConverterSequenceTypeMorpheme.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_lookup(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(surface),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Look up morphemes by scanning every public dictionary entry whose
+     * normalized surface matches `surface`.
+     *
+     * Unlike `lookup`, this also finds entries not indexed for normal lookup
+     * (such as constituent split units). Prefer `lookup` on hot paths because
+     * scanning visits the entire lexicon.
+     */
+open func lookupAllEntries(surface: String)throws  -> [Morpheme]  {
+    return try  FfiConverterSequenceTypeMorpheme.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_lookup_all_entries(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(surface),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Construct an out-of-vocabulary `Morpheme` for `surface` with the given
+     * `pos_id` and optional reading, normalized, and dictionary forms.
+     *
+     * Any omitted (`nil`) form defaults to `surface`. Throws
+     * `DictionaryInvalid` if `pos_id` is invalid for this dictionary.
+     */
+open func oovMorpheme(posId: UInt16, surface: String, reading: String? = nil, normalizedForm: String? = nil, dictionaryForm: String? = nil)throws  -> Morpheme  {
+    return try  FfiConverterTypeMorpheme_lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_oov_morpheme(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(posId),
+        FfiConverterString.lower(surface),
+        FfiConverterOptionString.lower(reading),
+        FfiConverterOptionString.lower(normalizedForm),
+        FfiConverterOptionString.lower(dictionaryForm),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Return the 6-component part-of-speech tag for `pos_id`, or `nil` if
+     * `pos_id` is out of range for this dictionary.
+     */
+open func posOf(posId: UInt16) -> [String]?  {
+    return try!  FfiConverterOptionSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_pos_of(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(posId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Create a text normalizer configured with this dictionary's input-text
+     * plugins.
+     */
+open func textNormalizer() -> SudachiTextNormalizer  {
+    return try!  FfiConverterTypeSudachiTextNormalizer_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_text_normalizer(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Create a tokenizer over this dictionary with the given default split
+     * `mode`. Equivalent to `SudachiTokenizer(dictionary: self, mode: mode)`.
+     */
+open func tokenizer(mode: SplitMode = .c)throws  -> SudachiTokenizer  {
+    return try  FfiConverterTypeSudachiTokenizer_lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachidictionary_tokenizer(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeSplitMode_lower(mode),uniffiCallStatus
+    )
+})
+}
     
 
     
@@ -747,6 +911,164 @@ public func FfiConverterTypeSudachiDictionary_lift(_ handle: UInt64) throws -> S
 
 
 /**
+ * Applies Sudachi input-text plugins to raw text without running morphological
+ * analysis.
+ *
+ * Create with `SudachiDictionary.textNormalizer()` to use a dictionary's
+ * configured plugins, or `SudachiTextNormalizer()` for default input-text
+ * normalization without loading a dictionary. Thread-safe (internally locked).
+ */
+public protocol SudachiTextNormalizerProtocol: AnyObject, Sendable {
+    
+    /**
+     * Normalize `text` using the configured input-text plugins.
+     *
+     * Applies pre-tokenization input normalization (width, case, and rewrite
+     * rules), not the dictionary's per-morpheme `normalized_form`.
+     */
+    func normalize(text: String) throws  -> String
+    
+}
+/**
+ * Applies Sudachi input-text plugins to raw text without running morphological
+ * analysis.
+ *
+ * Create with `SudachiDictionary.textNormalizer()` to use a dictionary's
+ * configured plugins, or `SudachiTextNormalizer()` for default input-text
+ * normalization without loading a dictionary. Thread-safe (internally locked).
+ */
+open class SudachiTextNormalizer: SudachiTextNormalizerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_sudachi_swift_fn_clone_sudachitextnormalizer(self.handle, $0) }
+    }
+    /**
+     * Create a text normalizer using `sudachi.rs`'s default input-text plugin
+     * without loading a dictionary.
+     */
+public convenience init()throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_constructor_sudachitextnormalizer_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_sudachi_swift_fn_free_sudachitextnormalizer(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Normalize `text` using the configured input-text plugins.
+     *
+     * Applies pre-tokenization input normalization (width, case, and rewrite
+     * rules), not the dictionary's per-morpheme `normalized_form`.
+     */
+open func normalize(text: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSudachiError_lift) {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachitextnormalizer_normalize(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSudachiTextNormalizer: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SudachiTextNormalizer
+
+    public static func lift(_ handle: UInt64) throws -> SudachiTextNormalizer {
+        return SudachiTextNormalizer(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SudachiTextNormalizer) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SudachiTextNormalizer {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SudachiTextNormalizer, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSudachiTextNormalizer_lift(_ handle: UInt64) throws -> SudachiTextNormalizer {
+    return try FfiConverterTypeSudachiTextNormalizer.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSudachiTextNormalizer_lower(_ value: SudachiTextNormalizer) -> UInt64 {
+    return FfiConverterTypeSudachiTextNormalizer.lower(value)
+}
+
+
+
+
+
+
+/**
  * A tokenizer bound to a dictionary and a default `SplitMode`.
  *
  * Thread-safe: calls are serialized by an internal lock, so a single
@@ -754,6 +1076,11 @@ public func FfiConverterTypeSudachiDictionary_lift(_ handle: UInt64) throws -> S
  * several tokenizers over the same `SudachiDictionary`.
  */
 public protocol SudachiTokenizerProtocol: AnyObject, Sendable {
+    
+    /**
+     * Return the default `SplitMode` configured on this tokenizer.
+     */
+    func mode()  -> SplitMode
     
     /**
      * Tokenize `text` into full `Morpheme`s using the default split mode.
@@ -869,6 +1196,18 @@ public convenience init(dictionary: SudachiDictionary, mode: SplitMode)throws  {
 
     
 
+    
+    /**
+     * Return the default `SplitMode` configured on this tokenizer.
+     */
+open func mode() -> SplitMode  {
+    return try!  FfiConverterTypeSplitMode_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_sudachi_swift_fn_method_sudachitokenizer_mode(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
     
     /**
      * Tokenize `text` into full `Morpheme`s using the default split mode.
@@ -1474,6 +1813,54 @@ public func FfiConverterTypeSudachiError_lift(_ buf: RustBuffer) throws -> Sudac
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
+    typealias SwiftType = String?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceInt32: FfiConverterRustBuffer {
     typealias SwiftType = [Int32]
 
@@ -1627,6 +2014,30 @@ private let initializationResult: InitializationResult = {
     if (uniffi_sudachi_swift_checksum_func_katakana_to_hiragana() != 10277) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_lookup() != 18854) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_lookup_all_entries() != 19012) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_oov_morpheme() != 29993) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_pos_of() != 38043) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_text_normalizer() != 32611) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachidictionary_tokenizer() != 2162) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachitextnormalizer_normalize() != 28704) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_mode() != 18298) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_sudachi_swift_checksum_method_sudachitokenizer_tokenize() != 26277) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1646,6 +2057,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sudachi_swift_checksum_constructor_sudachidictionary_new() != 59045) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_constructor_sudachidictionary_open_embedded() != 8428) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sudachi_swift_checksum_constructor_sudachitextnormalizer_new() != 30475) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sudachi_swift_checksum_constructor_sudachitokenizer_new() != 18373) {

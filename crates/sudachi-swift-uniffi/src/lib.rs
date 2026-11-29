@@ -22,11 +22,14 @@ use parking_lot::Mutex;
 use thiserror::Error;
 
 use sudachi::analysis::mlist::MorphemeList;
+use sudachi::analysis::morpheme::{Morpheme as SudachiMorpheme, SingleMorpheme};
 use sudachi::analysis::stateful_tokenizer::StatefulTokenizer;
 use sudachi::analysis::Mode as SudachiMode;
 use sudachi::config::{ConfigBuilder, ConfigError, PathResolver};
 use sudachi::dic::dictionary::JapaneseDictionary;
 use sudachi::dic::subset::InfoSubset;
+use sudachi::dic::DictionaryAccess;
+use sudachi::text_normalizer::TextNormalizer;
 
 uniffi::include_scaffolding!("sudachi_swift");
 
@@ -143,6 +146,43 @@ pub struct Morpheme {
     pub end: u32,
 }
 
+impl Morpheme {
+    fn from_list_morpheme(m: &SudachiMorpheme<'_, Arc<JapaneseDictionary>>) -> Self {
+        Self {
+            surface: m.surface().to_string(),
+            reading_form: m.reading_form().to_string(),
+            dictionary_form: m.dictionary_form().to_string(),
+            normalized_form: m.normalized_form().to_string(),
+            part_of_speech: m.part_of_speech().to_vec(),
+            synonym_group_ids: m.synonym_group_ids().to_vec(),
+            is_oov: m.is_oov(),
+            word_id: m.word_id().as_raw(),
+            // Use char offsets (codepoint-indexed), not byte offsets —
+            // Swift String indexing is scalar/grapheme based, so byte
+            // indices misalign on every kanji. The casts cannot truncate:
+            // sudachi.rs caps input at u16::MAX / 4 * 3 bytes (~49 KB),
+            // so codepoint indices always fit u32 with room to spare.
+            begin: u32::try_from(m.begin_c()).unwrap_or(u32::MAX),
+            end: u32::try_from(m.end_c()).unwrap_or(u32::MAX),
+        }
+    }
+
+    fn from_single_morpheme<D: DictionaryAccess + Clone>(m: &SingleMorpheme<D>) -> Self {
+        Self {
+            surface: m.surface().to_string(),
+            reading_form: m.reading_form().to_string(),
+            dictionary_form: m.dictionary_form().to_string(),
+            normalized_form: m.normalized_form().to_string(),
+            part_of_speech: m.part_of_speech().to_vec(),
+            synonym_group_ids: m.synonym_group_ids().to_vec(),
+            is_oov: m.is_oov(),
+            word_id: m.word_id().as_raw(),
+            begin: u32::try_from(m.begin_c()).unwrap_or(u32::MAX),
+            end: u32::try_from(m.end_c()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 // ----- Morpheme (compact FFI value type) -----
 
 /// Lean morpheme carrying only the fields the Swift display/merge pipeline
@@ -177,7 +217,26 @@ impl SudachiDictionary {
         // embedded in sudachi.rs 0.7 when any file is absent on disk.
         let mut resolver = PathResolver::from_path(PathBuf::from(&resource_dir));
         resolver.push_embedded();
+        Self::open_with_resolver(system_dict_path, user_dict_paths, resolver)
+    }
 
+    pub fn open_embedded(
+        system_dict_path: String,
+        user_dict_paths: Vec<String>,
+    ) -> Result<Self, SudachiError> {
+        Self::validate_dict_files(&system_dict_path, &user_dict_paths)?;
+        Self::open_with_resolver(
+            system_dict_path,
+            user_dict_paths,
+            PathResolver::from_embedded(),
+        )
+    }
+
+    fn open_with_resolver(
+        system_dict_path: String,
+        user_dict_paths: Vec<String>,
+        resolver: PathResolver,
+    ) -> Result<Self, SudachiError> {
         let builder = Self::map_config_result(ConfigBuilder::from_embedded())?
             .system_dict(PathBuf::from(&system_dict_path))
             .with_resolver(resolver);
@@ -190,15 +249,56 @@ impl SudachiDictionary {
         })
     }
 
-    /// Validate that the dictionary/resource paths exist before handing them to
-    /// the loader, so a missing file surfaces as a precise `DictionaryNotFound`
-    /// / `ConfigInvalid` naming the offending path rather than an opaque loader
-    /// failure. Only stats paths (no dictionary is read), so it is unit-testable
-    /// without a dictionary on disk.
-    fn validate_paths(
+    pub fn tokenizer(&self, mode: SplitMode) -> Result<Arc<SudachiTokenizer>, SudachiError> {
+        Ok(Arc::new(SudachiTokenizer::from_inner(
+            self.inner.clone(),
+            mode,
+        )))
+    }
+
+    pub fn lookup(&self, surface: String) -> Result<Vec<Morpheme>, SudachiError> {
+        let mut morphemes = MorphemeList::empty(self.inner.clone());
+        morphemes.lookup(&surface, InfoSubset::all())?;
+        Ok(morphemes
+            .iter()
+            .map(|m| Morpheme::from_list_morpheme(&m))
+            .collect())
+    }
+
+    pub fn lookup_all_entries(&self, surface: String) -> Result<Vec<Morpheme>, SudachiError> {
+        let entries = self.inner.lookup_all_entries(&surface)?;
+        Ok(entries.iter().map(Morpheme::from_single_morpheme).collect())
+    }
+
+    pub fn pos_of(&self, pos_id: u16) -> Option<Vec<String>> {
+        self.inner.grammar().pos_list.get(pos_id as usize).cloned()
+    }
+
+    pub fn text_normalizer(&self) -> Arc<SudachiTextNormalizer> {
+        Arc::new(SudachiTextNormalizer::from_dictionary(self.inner.clone()))
+    }
+
+    pub fn oov_morpheme(
+        &self,
+        pos_id: u16,
+        surface: String,
+        reading: Option<String>,
+        normalized_form: Option<String>,
+        dictionary_form: Option<String>,
+    ) -> Result<Morpheme, SudachiError> {
+        let m = self.inner.oov_morpheme_with_forms(
+            pos_id,
+            &surface,
+            reading.as_deref().unwrap_or(&surface),
+            normalized_form.as_deref().unwrap_or(&surface),
+            dictionary_form.as_deref().unwrap_or(&surface),
+        )?;
+        Ok(Morpheme::from_single_morpheme(&m))
+    }
+
+    fn validate_dict_files(
         system_dict_path: &str,
         user_dict_paths: &[String],
-        resource_dir: &str,
     ) -> Result<(), SudachiError> {
         if !Path::new(system_dict_path).is_file() {
             return Err(SudachiError::DictionaryNotFound {
@@ -212,6 +312,20 @@ impl SudachiDictionary {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// Validate that the dictionary/resource paths exist before handing them to
+    /// the loader, so a missing file surfaces as a precise `DictionaryNotFound`
+    /// / `ConfigInvalid` naming the offending path rather than an opaque loader
+    /// failure. Only stats paths (no dictionary is read), so it is unit-testable
+    /// without a dictionary on disk.
+    fn validate_paths(
+        system_dict_path: &str,
+        user_dict_paths: &[String],
+        resource_dir: &str,
+    ) -> Result<(), SudachiError> {
+        Self::validate_dict_files(system_dict_path, user_dict_paths)?;
         if !Path::new(resource_dir).is_dir() {
             return Err(SudachiError::ConfigInvalid {
                 message: format!("resource directory not found: {resource_dir}"),
@@ -240,6 +354,43 @@ impl SudachiDictionary {
         res.map_err(|e| SudachiError::ConfigInvalid {
             message: format!("{e}"),
         })
+    }
+}
+
+// ----- Text normalizer -----
+
+enum TextNormalizerInner {
+    Default(TextNormalizer),
+    Dictionary(TextNormalizer<Arc<JapaneseDictionary>>),
+}
+
+pub struct SudachiTextNormalizer {
+    inner: Mutex<TextNormalizerInner>,
+}
+
+impl SudachiTextNormalizer {
+    pub fn new() -> Result<Self, SudachiError> {
+        let normalizer = TextNormalizer::try_default()?;
+        Ok(Self {
+            inner: Mutex::new(TextNormalizerInner::Default(normalizer)),
+        })
+    }
+
+    fn from_dictionary(dict: Arc<JapaneseDictionary>) -> Self {
+        Self {
+            inner: Mutex::new(TextNormalizerInner::Dictionary(
+                TextNormalizer::from_shared_dictionary(dict),
+            )),
+        }
+    }
+
+    pub fn normalize(&self, text: String) -> Result<String, SudachiError> {
+        let mut inner = self.inner.lock();
+        let out = match &mut *inner {
+            TextNormalizerInner::Default(n) => n.normalize(&text),
+            TextNormalizerInner::Dictionary(n) => n.normalize(&text),
+        };
+        out.map_err(SudachiError::from)
     }
 }
 
@@ -285,6 +436,7 @@ impl Drop for TokenizerGuard<'_> {
 
 pub struct SudachiTokenizer {
     dict: Arc<JapaneseDictionary>,
+    default_mode: SplitMode,
     tok: Mutex<StatefulTokenizer<Arc<JapaneseDictionary>>>,
 }
 
@@ -294,13 +446,22 @@ impl SudachiTokenizer {
     /// future failure modes (e.g. per-tokenizer config) without a breaking
     /// signature change.
     pub fn new(dictionary: Arc<SudachiDictionary>, mode: SplitMode) -> Result<Self, SudachiError> {
+        Ok(Self::from_inner(dictionary.inner.clone(), mode))
+    }
+
+    fn from_inner(dict: Arc<JapaneseDictionary>, mode: SplitMode) -> Self {
         // The underlying stateful tokenizer holds the default mode; `*_with_mode`
         // calls temporarily override and restore it via `TokenizerGuard`.
-        let tok = StatefulTokenizer::new(dictionary.inner.clone(), mode.into());
-        Ok(Self {
-            dict: dictionary.inner.clone(),
+        let tok = StatefulTokenizer::new(dict.clone(), mode.into());
+        Self {
+            dict,
+            default_mode: mode,
             tok: Mutex::new(tok),
-        })
+        }
+    }
+
+    pub fn mode(&self) -> SplitMode {
+        self.default_mode
     }
 
     pub fn tokenize(&self, text: String) -> Result<Vec<Morpheme>, SudachiError> {
@@ -392,23 +553,7 @@ impl SudachiTokenizer {
 
         let result = morphemes
             .iter()
-            .map(|m| Morpheme {
-                surface: m.surface().to_string(),
-                reading_form: m.reading_form().to_string(),
-                dictionary_form: m.dictionary_form().to_string(),
-                normalized_form: m.normalized_form().to_string(),
-                part_of_speech: m.part_of_speech().to_vec(),
-                synonym_group_ids: m.synonym_group_ids().to_vec(),
-                is_oov: m.is_oov(),
-                word_id: m.word_id().as_raw(),
-                // Use char offsets (codepoint-indexed), not byte offsets —
-                // Swift String indexing is scalar/grapheme based, so byte
-                // indices misalign on every kanji. The casts cannot truncate:
-                // sudachi.rs caps input at u16::MAX / 4 * 3 bytes (~49 KB),
-                // so codepoint indices always fit u32 with room to spare.
-                begin: u32::try_from(m.begin_c()).unwrap_or(u32::MAX),
-                end: u32::try_from(m.end_c()).unwrap_or(u32::MAX),
-            })
+            .map(|m| Morpheme::from_list_morpheme(&m))
             .collect();
 
         Ok(result)
@@ -710,5 +855,25 @@ mod tests {
         let wired =
             SudachiDictionary::apply_user_dicts(builder, &["/nonexistent/user.dic".to_string()]);
         let _ = wired.build(); // succeeds — no file access — proving it only registered the path
+    }
+
+    #[test]
+    fn open_embedded_missing_system_dict_is_not_found() {
+        let result =
+            SudachiDictionary::open_embedded("/no/such/system_core.dic".to_string(), vec![]);
+        assert!(matches!(
+            result,
+            Err(SudachiError::DictionaryNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn default_text_normalizer_normalizes_without_dictionary() {
+        let normalizer = SudachiTextNormalizer::new().expect("default normalizer should build");
+        // DefaultInputTextPlugin applies NFKC/width/case normalization and rewrite rules.
+        let out = normalizer
+            .normalize("ＡＢＣ　１２３".to_string())
+            .expect("default normalizer should normalize");
+        assert_eq!(out, "abc 123");
     }
 }
