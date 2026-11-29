@@ -19,7 +19,7 @@ name = "sudachi_swift"
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs.git", rev = "5de0410b6edfd428fc510cc9763440772e9619d5" }
 uniffi = "0.31"
 thiserror = "2"
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 [build-dependencies]
 uniffi = { version = "0.31", features = ["build"] }
