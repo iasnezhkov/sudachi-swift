@@ -17,7 +17,7 @@ struct SudachiTests {
         let morphemes = try tok.tokenize(text: "今日は良い天気ですね。")
 
         #expect(!morphemes.isEmpty)
-        let surfaces = morphemes.map { $0.surface }.joined()
+        let surfaces = morphemes.map(\.surface).joined()
         #expect(surfaces == "今日は良い天気ですね。")
     }
 
@@ -28,11 +28,11 @@ struct SudachiTests {
         let dict = try DictFixture.makeDictionary()
 
         let tokC = try SudachiTokenizer(dictionary: dict, mode: .c)
-        let surfacesC = try tokC.tokenize(text: "国家公務員").map { $0.surface }
+        let surfacesC = try tokC.tokenize(text: "国家公務員").map(\.surface)
         #expect(surfacesC == ["国家公務員"])
 
         let tokA = try SudachiTokenizer(dictionary: dict, mode: .a)
-        let surfacesA = try tokA.tokenize(text: "国家公務員").map { $0.surface }
+        let surfacesA = try tokA.tokenize(text: "国家公務員").map(\.surface)
         #expect(surfacesA.count >= 2)
     }
 
@@ -128,6 +128,107 @@ struct SudachiTests {
             }
         } catch {
             Issue.record("unexpected error type: \(error)")
+        }
+    }
+
+    @Test
+    func missingResourceDirectoryThrowsConfigInvalid() throws {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sudachi_swift_test_\(UUID().uuidString).dic")
+        try Data([0x00]).write(to: tmpFile)
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        do {
+            _ = try SudachiDictionary(
+                systemDictPath: tmpFile.path(percentEncoded: false),
+                userDictPaths: [],
+                resourceDir: "/no/such/resource/dir")
+            Issue.record("expected SudachiDictionary init to throw")
+        } catch let error as SudachiError {
+            guard case .ConfigInvalid = error else {
+                Issue.record("expected .ConfigInvalid, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
+    }
+
+    @Test
+    func corruptDictionaryThrowsDictionaryInvalid() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sudachi_swift_corrupt_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let badDic = tmpDir.appendingPathComponent("system_core.dic")
+        try Data("not a valid sudachi binary dictionary".utf8).write(to: badDic)
+
+        do {
+            _ = try SudachiDictionary(systemDictionary: badDic)
+            Issue.record("expected SudachiDictionary init to throw")
+        } catch let error as SudachiError {
+            guard case .DictionaryInvalid = error else {
+                Issue.record("expected .DictionaryInvalid, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
+    }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func overlongInputThrowsTokenizationError() throws {
+        let dict = try DictFixture.makeDictionary()
+        let tok = try SudachiTokenizer(dictionary: dict, mode: .c)
+        let huge = String(repeating: "a", count: 60_000)
+
+        do {
+            _ = try tok.tokenize(text: huge)
+            Issue.record("expected overlong input to throw")
+        } catch let error as SudachiError {
+            guard case .Tokenization = error else {
+                Issue.record("expected .Tokenization, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
+    }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func embeddedResourcesFallbackWithoutDefFiles() throws {
+        let emptyDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sudachi_swift_embedded_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+
+        let dict = try SudachiDictionary(
+            systemDictPath: DictFixture.systemDictPath,
+            userDictPaths: [],
+            resourceDir: emptyDir.path(percentEncoded: false))
+        let tok = try SudachiTokenizer(dictionary: dict, mode: .c)
+        let surfaces = try tok.tokenize(text: "今日は良い天気ですね。").map(\.surface).joined()
+        #expect(surfaces == "今日は良い天気ですね。")
+    }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func rangeAndSurfacesPreserveEmojiZwjVariationSelectorsAndBom() throws {
+        let dict = try DictFixture.makeDictionary()
+        let tok = try SudachiTokenizer(dictionary: dict, mode: .c)
+
+        let samples = [
+            "👨‍👩‍👧‍👦家族",
+            "\u{2709}\u{FE0F}MESSAGE",
+            "\u{FEFF}今日は",
+        ]
+        for text in samples {
+            let morphemes = try tok.tokenize(text: text)
+            #expect(morphemes.map(\.surface).joined() == text)
+            for m in morphemes {
+                let r = try #require(m.range(in: text))
+                #expect(String(text[r]) == m.surface)
+            }
         }
     }
 }

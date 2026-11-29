@@ -183,4 +183,32 @@ struct SudachiExtendedAPITests {
         let again = try tok.tokenizeLite(text: "国家公務員")
         #expect(again.map(\.surface) == batchDefault[0].map(\.surface))
     }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func concurrentTokenizationIsThreadSafe() async throws {
+        let dict = try DictFixture.makeDictionary()
+        let sharedTok = try SudachiTokenizer(dictionary: dict, mode: .c)
+        let texts = [
+            "今日は良い天気ですね。",
+            "国家公務員大学",
+            "毎日勉強しても上手にならない。",
+            "美味しいラーメンが好き",
+        ]
+
+        // Shared tokenizer across concurrent tasks + per-task tokenizers over
+        // the same mmap-backed dictionary must produce identical results.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<8 {
+                let text = texts[i % texts.count]
+                group.addTask {
+                    let fromShared = try sharedTok.tokenize(text: text).map(\.surface)
+                    let localTok = try SudachiTokenizer(dictionary: dict, mode: .c)
+                    let fromLocal = try localTok.tokenize(text: text).map(\.surface)
+                    #expect(fromShared == fromLocal)
+                    #expect(fromShared.joined() == text)
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
 }
