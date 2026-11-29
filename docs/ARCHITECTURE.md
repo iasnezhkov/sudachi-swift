@@ -9,9 +9,9 @@ read once by anyone evaluating, using, or maintaining the binding.
 A thin Swift binding to [`sudachi.rs`](https://github.com/WorksApplications/sudachi.rs)
 (the Rust implementation of the Sudachi Japanese morphological analyzer),
 generated with [UniFFI](https://github.com/mozilla/uniffi-rs). We do **not** fork
-sudachi.rs — it is pinned to an upstream commit (`third_party/sudachi.rs.pin`,
-checked out on demand by `scripts/fetch-sudachi-rs.sh`) and does the actual
-analysis. Our code is a small wrapper crate plus generated Swift.
+sudachi.rs: `crates/sudachi-swift-uniffi/Cargo.toml` pins an exact upstream
+commit via a Cargo `git` + `rev` dependency, and `sudachi.rs` performs the
+actual analysis. Our code is a small wrapper crate plus generated Swift.
 
 ```
 Swift app
@@ -23,7 +23,7 @@ swift/Sudachi/…/Sudachi.swift   ← UniFFI-generated Swift (do not edit)
 crates/sudachi-swift-uniffi/src/lib.rs   ← OUR wrapper (one small file)
    │  Rust API
    ▼
-third_party/sudachi.rs (pinned checkout) ← the real tokenizer + dictionary loader
+sudachi.rs (pinned Cargo git rev)        ← the real tokenizer + dictionary loader
 ```
 
 Three source-of-truth files define the surface:
@@ -99,16 +99,15 @@ The wrapper is small, but it couples tightly to sudachi.rs internals:
 
 Consequences to keep in mind:
 
-- **sudachi.rs 0.7 is the migration that will touch this wrapper.** It is a
-  binary-format ("v1") + loader rewrite and also renames the dictionary factory
-  (`Dictionary.create()` → `Dictionary.tokenizer()`) and reworks config
-  embedding. The exact call sites above are what a 0.7 bump has to update, plus
-  a `.dic` rebuild. Until then we pin an older release on purpose.
+- **sudachi.rs 0.7.x is an intermediate series before 1.0.** Upstream warns that
+  even patch releases in the 0.7 line may change analysis behavior, so we pin
+  one exact commit SHA in `crates/sudachi-swift-uniffi/Cargo.toml` and verify
+  every bump against the full test suite and a v1-format dictionary.
 - **The error taxonomy matches on sudachi's error *variants*** (not message
   text), so it is robust to locale and message wording. It still depends on the
-  *set* of variants; if a 0.7 rework renames/removes variants, the `match` in
-  `SudachiError::classify` must be revisited (unknown variants degrade to
-  `Tokenization`, never crash — the enum is `#[non_exhaustive]`).
+  *set* of variants; if an upstream bump renames or adds variants, the `match`
+  in `SudachiError::classify` must be revisited (unknown variants degrade to
+  `Tokenization`, never crash, because the enum is `#[non_exhaustive]`).
 - **`Morpheme` and `MorphemeLite` duplicate fields** and must be kept in sync
   when the morpheme shape changes.
 - **Generated code is committed** (`Sudachi.swift`) — never hand-edit it;

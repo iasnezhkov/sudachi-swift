@@ -40,12 +40,13 @@ jobs:
 
   build-and-test:
     name: Build + test + coverage + swift-format
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
 
-      # Pin Xcode 16+ so the Swift 6 toolchain is present — required by the
-      # package's swift-tools-version 6.0 and by swift-format.
+      # Select the latest stable Xcode (Swift 6 toolchain + swift-format).
+      # Runtime deployment targets remain iOS 17 / macOS 14 (set in
+      # Package.swift and scripts/build-ios.sh).
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -76,19 +77,22 @@ jobs:
       # directory also holds char.def, unk.def and rewrite.def fetched at that
       # revision. Without it in the key, a cache hit skips the fetch step and
       # silently keeps resource files from an older upstream commit.
-      - name: Cache SudachiDict (core, 20260723, v1)
+      - name: Cache SudachiDict (core, 20261015, v1)
         id: dict-cache
         uses: actions/cache@v6
         with:
           path: dictionaries
-          key: sudachidict-core-v1-20260723-${{ hashFiles('crates/sudachi-swift-uniffi/Cargo.toml') }}
+          key: sudachidict-core-v1-20261015-${{ hashFiles('crates/sudachi-swift-uniffi/Cargo.toml') }}
 
       - name: Fetch dictionary
         if: steps.dict-cache.outputs.cache-hit != 'true'
-        run: scripts/fetch-dictionary.sh core 20260723
+        run: scripts/fetch-dictionary.sh core 20261015
 
       - name: Build xcframework
         run: scripts/build-ios.sh
+
+      - name: Verify generated Swift bindings are up to date
+        run: git diff --exit-code swift/Sudachi/Sources/Sudachi/Sudachi.swift
 
       - name: Swift lint (swift-format)
         run: scripts/lint-swift.sh

@@ -14,7 +14,7 @@
 #   scripts/fetch-dictionary.sh                    # core (default)
 #   scripts/fetch-dictionary.sh small              # small (~40 MB)
 #   scripts/fetch-dictionary.sh full               # full (~700 MB)
-#   scripts/fetch-dictionary.sh core 20260723      # pin a specific version
+#   scripts/fetch-dictionary.sh core 20261015      # pin a specific version
 # Env:
 #   SUDACHI_DICT_FORMAT — binary dictionary format, v1 (default) or v0
 
@@ -69,14 +69,31 @@ dic_format() {
   fi
 }
 
+# Extract the 8-digit release date (YYYYMMDD) embedded in the dictionary header.
+# Reads the full 256-byte prefix without closing early so pipefail never trips
+# on SIGPIPE.
+dic_version() {
+  head -c 256 "$1" 2>/dev/null \
+    | LC_ALL=C tr -c '0-9' '\n' \
+    | awk '/^20[0-9]{6}$/ { if (!seen) { print; seen=1 } }'
+}
+
 FETCH=1
 if [ -f "$TARGET_DIC" ]; then
-  if [ "$(dic_format "$TARGET_DIC")" = "$FORMAT" ]; then
-    FETCH=0
-  else
+  EXISTING_FORMAT="$(dic_format "$TARGET_DIC")"
+  if [ "$EXISTING_FORMAT" != "$FORMAT" ]; then
     # Left in place until the new one is unpacked, so a failed download does
     # not also cost the file we had.
-    echo "==> $TARGET_DIC is $(dic_format "$TARGET_DIC"), need $FORMAT — re-fetching"
+    echo "==> $TARGET_DIC is $EXISTING_FORMAT, need $FORMAT — re-fetching"
+  elif [ "$VERSION" != "latest" ]; then
+    EXISTING_VERSION="$(dic_version "$TARGET_DIC")"
+    if [ "$EXISTING_VERSION" = "$VERSION" ]; then
+      FETCH=0
+    else
+      echo "==> $TARGET_DIC is version ${EXISTING_VERSION:-unknown}, need $VERSION — re-fetching"
+    fi
+  else
+    FETCH=0
   fi
 fi
 
@@ -166,7 +183,5 @@ ls -lh "$DICT_DIR/"
 echo ""
 echo "    Use in Swift:"
 echo "      let dict = try SudachiDictionary("
-echo "        systemDictPath: \"\$REPO/dictionaries/system_${EDITION}.dic\","
-echo "        userDictPaths: [],"
-echo "        resourceDir: \"\$REPO/dictionaries\""
+echo "        systemDictionary: URL(fileURLWithPath: \"\$REPO/dictionaries/system_${EDITION}.dic\")"
 echo "      )"

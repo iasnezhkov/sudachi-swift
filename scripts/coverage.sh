@@ -19,6 +19,11 @@ if [ -f "$HOME/.cargo/env" ]; then
   source "$HOME/.cargo/env"
 fi
 
+# A Homebrew `rust` earlier on PATH shadows rustup and lacks llvm-tools.
+if command -v rustup >/dev/null 2>&1; then
+  PATH="$(dirname "$(rustup which rustc)"):$PATH"
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 

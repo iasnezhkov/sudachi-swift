@@ -150,7 +150,9 @@ verify_slice() {  # <framework-path> <binary-path>
     <(nm -g "$bin" 2>/dev/null | awk 'NF == 3 { print $3 }' | sed 's/^_//' | sort -u))"
   if [ -n "$missing" ]; then
     echo "error: $bin is missing FFI symbols the generated header declares:" >&2
-    echo "$missing" | sed 's/^/       /' >&2
+    while IFS= read -r sym; do
+      echo "       $sym" >&2
+    done <<<"$missing"
     exit 1
   fi
   if [ ! -d "$dsym" ]; then
