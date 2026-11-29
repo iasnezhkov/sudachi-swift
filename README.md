@@ -69,8 +69,11 @@ for m in try tokenizer.tokenize(text: text) {
 ## The dictionary
 
 Sudachi analyzes text against a [SudachiDict](https://github.com/WorksApplications/SudachiDict)
-system dictionary (`system_*.dic`) plus three small resource files
-(`char.def`, `unk.def`, `rewrite.def`). Three editions exist:
+system dictionary (`system_*.dic`). Default resource files (`char.def`,
+`unk.def`, `rewrite.def`) are embedded in `sudachi.rs`, so shipping only the
+`.dic` file works via `SudachiDictionary.openEmbedded(systemDictionary:)`;
+placing custom `.def` files next to the dictionary overrides the defaults when
+using `SudachiDictionary(systemDictionary:)`. Three editions exist:
 
 | Edition | Size on disk | Notes |
 |---|---|---|
@@ -136,16 +139,21 @@ let dict = try SudachiDictionary(
 
 ## API surface
 
-| Type | Purpose |
+| Type / Method | Purpose |
 |---|---|
-| `SudachiDictionary` | Loaded dictionary handle (`mmap`-backed, cheap to open). Init from a directory `URL` or explicit paths. Share one across tokenizers. |
-| `SudachiTokenizer` | Tokenizer with a default split mode. Thread-safe (internally locked). |
+| `SudachiDictionary` | Loaded dictionary handle (`mmap`-backed, cheap to open). Init from a directory `URL`, explicit paths, or `openEmbedded(systemDictionary:)` (uses embedded `.def` resources). Share one across tokenizers. |
+| `SudachiDictionary.tokenizer(mode:)` | Factory returning a `SudachiTokenizer` (defaults to `.c`), equivalent to `SudachiTokenizer(dictionary:mode:)`. |
+| `SudachiDictionary.lookup(surface:)` / `lookupAllEntries(surface:)` | Dictionary lexicon lookup without full analysis (`lookup` checks indexed entries; `lookupAllEntries` scans every public entry). |
+| `SudachiDictionary.posOf(posId:)` | Returns the 6-component POS tag array for a `posId` (e.g. from `MorphemeLite.posId`), or `nil` if out of range. |
+| `SudachiDictionary.textNormalizer()` / `SudachiTextNormalizer` | Applies input-text plugins (width, case, rewrite rules) without tokenizing; `SudachiTextNormalizer()` works standalone without a dictionary. |
+| `SudachiDictionary.oovMorpheme(posId:surface:...)` | Constructs an out-of-vocabulary `Morpheme` validated against the dictionary grammar. |
+| `SudachiTokenizer` | Tokenizer with a default split mode (`mode()`). Thread-safe (internally locked). |
 | `Morpheme` | Full analyzed unit: `surface`, `readingForm`, `dictionaryForm`, `normalizedForm`, `partOfSpeech: [String]`, `synonymGroupIds: [Int32]`, `isOov`, `wordId`, `begin`, `end`. |
 | `MorphemeLite` | Compact unit for hot paths: `surface`, `dictionaryForm`, `readingForm`, `partOfSpeech` (pre-joined string), `posId`. |
 | `SplitMode` | `.a` (short units) / `.b` (medium) / `.c` (long, named-entity-like). |
-| `SudachiError` | `.DictionaryNotFound` / `.DictionaryInvalid` / `.ConfigInvalid` / `.Tokenization` — conforms to `LocalizedError`. |
+| `SudachiError` | `.DictionaryNotFound` / `.DictionaryInvalid` / `.ConfigInvalid` / `.Tokenization`. Conforms to `LocalizedError`. |
 | `tokenize(text:)` / `tokenizeWithMode(text:mode:)` | Full-fidelity tokenization. |
-| `tokenizeLite(text:)` / `tokenizeLiteWithMode(text:mode:)` | Lean tokenization — roughly half the FFI marshalling of the full path. |
+| `tokenizeLite(text:)` / `tokenizeLiteWithMode(text:mode:)` | Lean tokenization (roughly half the FFI marshalling of the full path). |
 | `tokenizeMany(texts:)` / `tokenizeManyWithMode(texts:mode:)` | Batch: many strings in one FFI crossing under one lock (returns `MorphemeLite`; loop `tokenize` if you need full `Morpheme`s in bulk). |
 | `katakanaToHiragana(s:)` | Reading → hiragana, for furigana display. |
 | `Morpheme.range(in:)` | Maps a morpheme's offsets to `Range<String.Index>`. |

@@ -211,4 +211,108 @@ struct SudachiExtendedAPITests {
             try await group.waitForAll()
         }
     }
+
+    // MARK: - Upstream 0.7 additive APIs
+
+    @Test
+    func openEmbeddedThrowsNotFoundForMissingFile() {
+        // Exercises the URL-based openEmbedded helper (including user-dict path
+        // mapping) without requiring a dictionary on disk.
+        do {
+            _ = try SudachiDictionary.openEmbedded(
+                systemDictionary: URL(fileURLWithPath: "/no/such/dir/system_core.dic"),
+                userDictionaries: [URL(fileURLWithPath: "/no/such/dir/user.dic")])
+            Issue.record("expected openEmbedded to throw")
+        } catch let error as SudachiError {
+            guard case .DictionaryNotFound = error else {
+                Issue.record("expected .DictionaryNotFound, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
+    }
+
+    @Test
+    func defaultTextNormalizerWorksWithoutDictionary() throws {
+        let normalizer = try SudachiTextNormalizer()
+        #expect(try normalizer.normalize(text: "ＡＢＣ　１２３") == "abc 123")
+    }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func openEmbeddedAndTokenizerFactory() throws {
+        let dict = try SudachiDictionary.openEmbedded(
+            systemDictionary: URL(fileURLWithPath: DictFixture.systemDictPath))
+
+        let defaultTok = try dict.tokenizer()
+        #expect(defaultTok.mode() == .c)
+
+        let modeATok = try dict.tokenizer(mode: .a)
+        #expect(modeATok.mode() == .a)
+
+        let surfacesA = try modeATok.tokenize(text: "国家公務員").map(\.surface)
+        let surfacesC = try defaultTok.tokenize(text: "国家公務員").map(\.surface)
+        #expect(surfacesA.count > surfacesC.count)
+    }
+
+    @Test(.enabled(if: DictFixture.isAvailable))
+    func lookupPosOfNormalizerAndOovMorpheme() throws {
+        let dict = try SudachiDictionary.openEmbedded(
+            systemDictionary: URL(fileURLWithPath: DictFixture.systemDictPath))
+
+        // Indexed lookup with normalized query.
+        let hits = try dict.lookup(surface: "友達")
+        #expect(!hits.isEmpty)
+        #expect(hits.contains { $0.surface == "友達" && !$0.isOov })
+        #expect(try dict.lookup(surface: "qwertyxyznotaword").isEmpty)
+
+        // Full lexicon scan lookup.
+        let allHits = try dict.lookupAllEntries(surface: "友達")
+        #expect(!allHits.isEmpty)
+        #expect(allHits.contains { $0.surface == "友達" && !$0.isOov })
+
+        // posOf resolves MorphemeLite.posId and returns nil out of range.
+        let tok = try dict.tokenizer(mode: .c)
+        let lite = try tok.tokenizeLite(text: "勉強")
+        let first = try #require(lite.first)
+        let pos = try #require(dict.posOf(posId: first.posId))
+        #expect(pos.count == 6)
+        #expect(pos.joined(separator: ",") == first.partOfSpeech)
+        #expect(dict.posOf(posId: UInt16.max) == nil)
+
+        // Dictionary-backed text normalizer.
+        let normalizer = dict.textNormalizer()
+        #expect(try normalizer.normalize(text: "ＡＢＣ　１２３") == "abc 123")
+
+        // OOV morpheme construction: default forms, explicit forms, invalid posId.
+        let defaultOov = try dict.oovMorpheme(posId: first.posId, surface: "未知語")
+        #expect(defaultOov.isOov)
+        #expect(defaultOov.surface == "未知語")
+        #expect(defaultOov.readingForm == "未知語")
+        #expect(defaultOov.normalizedForm == "未知語")
+        #expect(defaultOov.dictionaryForm == "未知語")
+        #expect(defaultOov.partOfSpeech == pos)
+
+        let customOov = try dict.oovMorpheme(
+            posId: first.posId,
+            surface: "未知語",
+            reading: "ミチゴ",
+            normalizedForm: "未知語N",
+            dictionaryForm: "未知語D")
+        #expect(customOov.readingForm == "ミチゴ")
+        #expect(customOov.normalizedForm == "未知語N")
+        #expect(customOov.dictionaryForm == "未知語D")
+
+        do {
+            _ = try dict.oovMorpheme(posId: UInt16.max, surface: "x")
+            Issue.record("expected invalid posId to throw")
+        } catch let error as SudachiError {
+            guard case .DictionaryInvalid = error else {
+                Issue.record("expected .DictionaryInvalid, got \(error)")
+                return
+            }
+        } catch {
+            Issue.record("unexpected error type: \(error)")
+        }
+    }
 }

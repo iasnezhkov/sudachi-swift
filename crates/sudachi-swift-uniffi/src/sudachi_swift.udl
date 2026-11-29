@@ -44,7 +44,8 @@ enum SudachiError {
 interface SudachiDictionary {
   /// Load a system dictionary (`system_*.dic`), optional user dictionaries,
   /// and the resource directory containing `char.def` / `unk.def` /
-  /// `rewrite.def`.
+  /// `rewrite.def` (missing `.def` files fall back to the defaults embedded
+  /// in `sudachi.rs`).
   ///
   /// All paths are plain filesystem paths. Throws `DictionaryNotFound` /
   /// `ConfigInvalid` naming the offending path if anything is missing.
@@ -54,6 +55,82 @@ interface SudachiDictionary {
     sequence<string> user_dict_paths,
     string resource_dir
   );
+
+  /// Load a system dictionary (`system_*.dic`) and optional user dictionaries
+  /// using only the default resource files (`char.def`, `unk.def`,
+  /// `rewrite.def`) embedded in `sudachi.rs`, with no external resource
+  /// directory required.
+  [Name=open_embedded, Throws=SudachiError]
+  constructor(
+    string system_dict_path,
+    sequence<string> user_dict_paths
+  );
+
+  /// Create a tokenizer over this dictionary with the given default split
+  /// `mode`. Equivalent to `SudachiTokenizer(dictionary: self, mode: mode)`.
+  [Throws=SudachiError]
+  SudachiTokenizer tokenizer(optional SplitMode mode = "C");
+
+  /// Look up indexed morphemes matching `surface` without running full
+  /// morphological analysis.
+  ///
+  /// The query is normalized with this dictionary's input-text plugins before
+  /// lookup. User dictionaries are searched before the system dictionary.
+  /// Entries not indexed for normal lookup are omitted (use
+  /// `lookup_all_entries` to scan every public entry).
+  [Throws=SudachiError]
+  sequence<Morpheme> lookup(string surface);
+
+  /// Look up morphemes by scanning every public dictionary entry whose
+  /// normalized surface matches `surface`.
+  ///
+  /// Unlike `lookup`, this also finds entries not indexed for normal lookup
+  /// (such as constituent split units). Prefer `lookup` on hot paths because
+  /// scanning visits the entire lexicon.
+  [Throws=SudachiError]
+  sequence<Morpheme> lookup_all_entries(string surface);
+
+  /// Return the 6-component part-of-speech tag for `pos_id`, or `nil` if
+  /// `pos_id` is out of range for this dictionary.
+  sequence<string>? pos_of(u16 pos_id);
+
+  /// Create a text normalizer configured with this dictionary's input-text
+  /// plugins.
+  SudachiTextNormalizer text_normalizer();
+
+  /// Construct an out-of-vocabulary `Morpheme` for `surface` with the given
+  /// `pos_id` and optional reading, normalized, and dictionary forms.
+  ///
+  /// Any omitted (`nil`) form defaults to `surface`. Throws
+  /// `DictionaryInvalid` if `pos_id` is invalid for this dictionary.
+  [Throws=SudachiError]
+  Morpheme oov_morpheme(
+    u16 pos_id,
+    string surface,
+    optional string? reading = null,
+    optional string? normalized_form = null,
+    optional string? dictionary_form = null
+  );
+};
+
+/// Applies Sudachi input-text plugins to raw text without running morphological
+/// analysis.
+///
+/// Create with `SudachiDictionary.textNormalizer()` to use a dictionary's
+/// configured plugins, or `SudachiTextNormalizer()` for default input-text
+/// normalization without loading a dictionary. Thread-safe (internally locked).
+interface SudachiTextNormalizer {
+  /// Create a text normalizer using `sudachi.rs`'s default input-text plugin
+  /// without loading a dictionary.
+  [Throws=SudachiError]
+  constructor();
+
+  /// Normalize `text` using the configured input-text plugins.
+  ///
+  /// Applies pre-tokenization input normalization (width, case, and rewrite
+  /// rules), not the dictionary's per-morpheme `normalized_form`.
+  [Throws=SudachiError]
+  string normalize(string text);
 };
 
 /// A tokenizer bound to a dictionary and a default `SplitMode`.
@@ -65,6 +142,9 @@ interface SudachiTokenizer {
   /// Create a tokenizer over `dictionary` with a default split `mode`.
   [Throws=SudachiError]
   constructor(SudachiDictionary dictionary, SplitMode mode);
+
+  /// Return the default `SplitMode` configured on this tokenizer.
+  SplitMode mode();
 
   /// Tokenize `text` into full `Morpheme`s using the default split mode.
   [Throws=SudachiError]
