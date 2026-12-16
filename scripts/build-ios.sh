@@ -74,11 +74,11 @@ for slice in "${SLICES[@]}"; do
       ;;
   esac
   echo "    [$triple]"
-  env "$deployment" cargo build -p sudachi-swift-uniffi --release --target "$triple"
+  env "$deployment" cargo build --locked -p sudachi-swift-uniffi --release --target "$triple"
 done
 
 echo "==> Generating Swift bindings"
-cargo run --features cli --bin uniffi-bindgen --release -- generate \
+cargo run --locked --features cli --bin uniffi-bindgen --release -- generate \
   "$ROOT/crates/sudachi-swift-uniffi/src/${LIB_NAME}.udl" \
   --language swift \
   --out-dir "$BUILD/generated"
