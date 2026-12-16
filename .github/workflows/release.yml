@@ -1,11 +1,5 @@
 name: Release
 
-# Manual release: builds the xcframework, computes its checksum, rewrites
-# Package.swift + Cargo.toml to the new version, commits, tags, and publishes a
-# GitHub Release with the xcframework archive attached. Doing the version bump
-# *before* tagging keeps the tag's Package.swift checksum consistent with the
-# uploaded artifact (avoids the checksum/tag chicken-and-egg).
-
 on:
   workflow_dispatch:
     inputs:
@@ -15,39 +9,50 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      checksum: ${{ steps.checksum.outputs.value }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          # Push the version-bump commit + tag over SSH using a repo deploy key.
-          # That key is on the main ruleset's bypass list, so the push lands on
-          # protected main without granting humans a bypass. Store the private
-          # key as the RELEASE_DEPLOY_KEY secret; add its public half as a
-          # write-enabled deploy key.
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-
-      - name: Validate version
+      - name: Validate ref and version
         id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          GITHUB_REF_FULL: ${{ github.ref }}
         run: |
-          if ! [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*$ ]]; then
-            echo "::error::version '${{ inputs.version }}' is not valid semver"
+          set -euo pipefail
+          if [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
+            echo "::error::releases must be dispatched from refs/heads/main (got '$GITHUB_REF_FULL')"
             exit 1
           fi
-          # A semver pre-release (0.2.0-rc1) is published as a tag only, so no
-          # branch carries the bump, and is never marked the latest release.
-          if [[ "${{ inputs.version }}" == *-* ]]; then
+          if [[ "$VERSION" == *$'\n'* || "$VERSION" == *$'\r'* ]] || ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::version '$VERSION' is not valid semver"
+            exit 1
+          fi
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" == *-* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: latest-stable
 
@@ -57,14 +62,13 @@ jobs:
             aarch64-apple-darwin aarch64-apple-ios-macabi \
             aarch64-apple-visionos aarch64-apple-visionos-sim
 
-      # Ahead of the build: scripts/build-ios.sh stamps this version into each
-      # framework's Info.plist.
       - name: Set the release version
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          set -euo pipefail
           sed -i '' -E "s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
-          cargo update --workspace --offline || cargo update --workspace
+          cargo update --workspace --offline
           grep -q "^version = \"${VERSION}\"" Cargo.toml
 
       - name: Build xcframework
@@ -81,49 +85,107 @@ jobs:
       - name: Compute checksum
         id: checksum
         run: |
+          set -euo pipefail
           CS=$(swift package compute-checksum build/Sudachi.xcframework.zip)
-          echo "value=$CS" >> "$GITHUB_OUTPUT"
+          [[ "$CS" =~ ^[a-f0-9]{64}$ ]]
+          printf 'value=%s\n' "$CS" >> "$GITHUB_OUTPUT"
           echo "Checksum: $CS"
 
       - name: Rewrite Package.swift
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           CHECKSUM: ${{ steps.checksum.outputs.value }}
         run: |
+          set -euo pipefail
           sed -i '' -E \
             "s#/releases/download/v[0-9][^/]*/#/releases/download/v${VERSION}/#" \
             Package.swift
           sed -i '' -E \
             "s#checksum: \"[a-f0-9]{64}\"#checksum: \"${CHECKSUM}\"#" \
             Package.swift
-
-          # Verify every rewrite landed — fail loudly rather than tag a
-          # release whose manifest still points at the previous version.
           grep -q "/releases/download/v${VERSION}/" Package.swift
           grep -q "checksum: \"${CHECKSUM}\"" Package.swift
-          echo "--- Package.swift ---"; grep -E 'url:|checksum:' Package.swift
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: sudachi-release-bundle
+          path: |
+            build/Sudachi.xcframework.zip
+            Package.swift
+            Cargo.toml
+            Cargo.lock
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      - name: Download release bundle
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: sudachi-release-bundle
+          path: bundle
+
+      - name: Verify bundle integrity and apply manifests
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          ACTUAL="$(sha256sum bundle/build/Sudachi.xcframework.zip | awk '{print $1}')"
+          if [ "$ACTUAL" != "$CHECKSUM" ]; then
+            echo "::error::xcframework checksum mismatch ($ACTUAL != $CHECKSUM)"
+            exit 1
+          fi
+          grep -q "/releases/download/v${VERSION}/" bundle/Package.swift
+          grep -q "checksum: \"${CHECKSUM}\"" bundle/Package.swift
+          cp bundle/Package.swift Package.swift
+          cp bundle/Cargo.toml Cargo.toml
+          cp bundle/Cargo.lock Cargo.lock
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: bundle/build/Sudachi.xcframework.zip
 
       - name: Commit, tag, and push
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          git config user.name  "Ilia Snezhkov"
-          git config user.email "iasnezhkov@gmail.com"
+          set -euo pipefail
+          git config user.name "Ilia Snezhkov"
+          git config user.email "iasnezhkov@nonbiri.dev"
           git add Package.swift Cargo.toml Cargo.lock
           git commit -m "Release v${VERSION}"
           git tag "v${VERSION}"
-          if [ "${{ steps.version.outputs.prerelease }}" = "false" ]; then
-            git push origin HEAD:${{ github.ref_name }}
+          if [ "$PRERELEASE" = "false" ]; then
+            git push origin HEAD:refs/heads/main
           fi
-          git push origin "v${VERSION}"
+          git push origin "refs/tags/v${VERSION}"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          gh release create "v${VERSION}" \
-            build/Sudachi.xcframework.zip \
-            --title "v${VERSION}" \
-            --generate-notes \
-            ${{ steps.version.outputs.prerelease == 'true' && '--prerelease' || '' }}
+          set -euo pipefail
+          ARGS=(release create "v${VERSION}" bundle/build/Sudachi.xcframework.zip --title "v${VERSION}" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh "${ARGS[@]}"

@@ -6,22 +6,27 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    # Job name is referenced by the main branch ruleset; keep it stable.
     name: rustfmt + clippy
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Check Rust formatting
         run: cargo fmt -p sudachi-swift-uniffi --check
       - name: Cache cargo + target
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -32,7 +37,7 @@ jobs:
       - name: Clippy
         run: cargo clippy -p sudachi-swift-uniffi --all-targets -- -D warnings
       - name: Install cargo-audit
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-audit
       - name: Audit Cargo.lock
@@ -41,14 +46,14 @@ jobs:
   build-and-test:
     name: Build + test + coverage + swift-format
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
-      # Select the latest stable Xcode (Swift 6 toolchain + swift-format).
-      # Runtime deployment targets remain iOS 17 / macOS 14 (set in
-      # Package.swift and scripts/build-ios.sh).
       - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: latest-stable
 
@@ -60,7 +65,7 @@ jobs:
           rustup component add llvm-tools-preview
 
       - name: Cache cargo + target
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -69,18 +74,9 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'crates/**/*.rs') }}
           restore-keys: cargo-${{ runner.os }}-
 
-      # Pin the dictionary version so the cache key is stable and builds are
-      # reproducible. The tests require the *core* edition at
-      # dictionaries/system_core.dic.
-      #
-      # The key carries the binary format (v1 — sudachi.rs 0.7 rejects v0) and
-      # the wrapper Cargo.toml (which pins the sudachi.rs rev), because this
-      # directory also holds char.def, unk.def and rewrite.def fetched at that
-      # revision. Without it in the key, a cache hit skips the fetch step and
-      # silently keeps resource files from an older upstream commit.
       - name: Cache SudachiDict (core, 20261015, v1)
         id: dict-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: dictionaries
           key: sudachidict-core-v1-20261015-${{ hashFiles('crates/sudachi-swift-uniffi/Cargo.toml') }}
@@ -99,12 +95,9 @@ jobs:
         run: scripts/lint-swift.sh
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-llvm-cov
 
-      # Runs the Rust unit + integration tests under coverage (gate: 100% lines
-      # on the wrapper crate) and the Swift tests under coverage (gate: 100%
-      # lines on Sudachi+Extensions.swift). Replaces a bare `swift test`.
       - name: Coverage gates
         run: scripts/coverage.sh
